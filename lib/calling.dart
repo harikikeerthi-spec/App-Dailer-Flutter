@@ -1,0 +1,104 @@
+import 'package:flutter/services.dart';
+
+/// Pluggable mobile calling contract.
+/// Supports both Sandbox (TestCall) and Android SIM calling (SimCall).
+abstract class CallMethod {
+  String get label;
+  bool get isSim;
+  Future<String> place(String phone);
+  Future<bool> hangup();
+}
+
+/// Places no real call: lets the operator simulate call outcomes and verify hard hangup.
+class TestCall implements CallMethod {
+  String? activePhone;
+
+  @override
+  String get label => 'Sandbox';
+
+  @override
+  bool get isSim => false;
+
+  @override
+  Future<String> place(String phone) async {
+    activePhone = phone;
+    return 'sandbox';
+  }
+
+  @override
+  Future<bool> hangup() async {
+    activePhone = null;
+    return true;
+  }
+}
+
+/// Places real outbound calls using the Android device's SIM card via MethodChannel.
+class SimCall implements CallMethod {
+  static const MethodChannel _channel = MethodChannel('com.universaldialer/sim');
+  static const EventChannel _events = EventChannel('com.universaldialer/sim_events');
+
+  String? activePhone;
+
+  @override
+  String get label => 'Real SIM';
+
+  @override
+  bool get isSim => true;
+
+  Future<Map<String, bool>> checkPermissions() async {
+    final res = await _channel.invokeMapMethod<String, dynamic>('checkPermissions');
+    return {
+      'callPhone': res?['callPhone'] == true,
+      'readPhoneState': res?['readPhoneState'] == true,
+      'answerPhoneCalls': res?['answerPhoneCalls'] == true,
+    };
+  }
+
+  Future<Map<String, bool>> requestPermissions() async {
+    final res = await _channel.invokeMapMethod<String, dynamic>('requestPermissions');
+    return {
+      'callPhone': res?['callPhone'] == true,
+      'readPhoneState': res?['readPhoneState'] == true,
+      'answerPhoneCalls': res?['answerPhoneCalls'] == true,
+    };
+  }
+
+  Stream<String> get callStates {
+    return _events.receiveBroadcastStream().map((event) {
+      if (event is Map && event['state'] is String) {
+        return event['state'] as String;
+      }
+      return 'idle';
+    });
+  }
+
+  @override
+  Future<String> place(String phone) async {
+    activePhone = phone;
+    final res = await _channel.invokeMapMethod<String, dynamic>('placeCall', {'phone': phone});
+    return (res?['mode'] as String?) ?? 'direct';
+  }
+
+  @override
+  Future<bool> hangup() async {
+    activePhone = null;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>('endCall');
+      return res?['ended'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> setKeepAlive(bool active) async {
+    try {
+      await _channel.invokeMethod(active ? 'startKeepAlive' : 'stopKeepAlive');
+    } catch (_) {}
+  }
+
+  Future<void> bringToFront() async {
+    try {
+      await _channel.invokeMethod('bringToFront');
+    } catch (_) {}
+  }
+}
