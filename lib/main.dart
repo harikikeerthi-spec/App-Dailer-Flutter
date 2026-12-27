@@ -4,43 +4,76 @@ import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'api_client.dart';
 import 'calling.dart';
+import 'theme.dart';
 
-const _defaultServer = String.fromEnvironment('SERVER', defaultValue: 'http://10.0.2.2:3000');
+const _defaultServer = String.fromEnvironment('SERVER', defaultValue: 'https://appcaller.vidyaloans.in');
 const _defaultToken = String.fromEnvironment('TOKEN', defaultValue: '');
 
 void main() => runApp(const DialerApp());
 
-class DialerApp extends StatelessWidget {
+class DialerApp extends StatefulWidget {
   const DialerApp({super.key});
+
+  @override
+  State<DialerApp> createState() => _DialerAppState();
+}
+
+class _DialerAppState extends State<DialerApp> {
+  ThemeMode _themeMode = ThemeMode.system;
+
+  void _toggleTheme() {
+    setState(() {
+      if (_themeMode == ThemeMode.system) {
+        final systemDark =
+            WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark;
+        _themeMode = systemDark ? ThemeMode.light : ThemeMode.dark;
+      } else {
+        _themeMode = _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Universal Dialer',
       debugShowCheckedModeBanner: false,
-      themeMode: ThemeMode.dark,
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF3B82F6),
-          brightness: Brightness.dark,
-        ),
-        scaffoldBackgroundColor: const Color(0xFF0B1120),
-        cardColor: const Color(0xFF111827),
-      ),
+      themeMode: _themeMode,
+      theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
       home: _defaultToken.isNotEmpty
           ? ControlHome(
               api: DialerApiClient(serverUrl: _defaultServer, accessToken: _defaultToken),
               userLabel: 'Debug Session',
               companyLabel: 'Sandbox',
+              onToggleTheme: _toggleTheme,
             )
-          : const LoginScreen(),
+          : LoginScreen(onToggleTheme: _toggleTheme),
+    );
+  }
+}
+
+class _ThemeToggleButton extends StatelessWidget {
+  final VoidCallback onPressed;
+  const _ThemeToggleButton({required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return IconButton(
+      tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+      onPressed: onPressed,
+      icon: Icon(
+        isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+        size: 20,
+      ),
     );
   }
 }
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  final VoidCallback onToggleTheme;
+  const LoginScreen({super.key, required this.onToggleTheme});
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -54,6 +87,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _slugCtrl = TextEditingController();
   int _authMode = 0; // 0 = Pair with any website (primary), 1 = Direct Sign In
   bool _loading = false;
+  bool _obscurePass = true;
   String? _error;
 
   @override
@@ -77,13 +111,15 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
       final user = data['user'] as Map<String, dynamic>? ?? {};
       final company = data['company'] as Map<String, dynamic>? ?? {};
-      final partnerSite = data['partnerSite']?.toString() ?? company['name']?.toString() ?? 'Partner Website';
+      final partnerSite =
+          data['partnerSite']?.toString() ?? company['name']?.toString() ?? 'Partner Website';
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => ControlHome(
             api: api,
             userLabel: user['name']?.toString() ?? user['email']?.toString() ?? 'Agent',
             companyLabel: partnerSite,
+            onToggleTheme: widget.onToggleTheme,
           ),
         ),
       );
@@ -115,6 +151,7 @@ class _LoginScreenState extends State<LoginScreen> {
             api: api,
             userLabel: user['name']?.toString() ?? user['email']?.toString() ?? 'Agent',
             companyLabel: company['name']?.toString() ?? 'Company',
+            onToggleTheme: widget.onToggleTheme,
           ),
         ),
       );
@@ -127,127 +164,243 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
     return Scaffold(
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
+        child: Stack(
+          children: [
+            Positioned(
+              top: 8,
+              right: 12,
+              child: _ThemeToggleButton(onPressed: widget.onToggleTheme),
+            ),
+            Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Icon(Icons.phone_in_talk_rounded, size: 44, color: Color(0xFF60A5FA)),
-                      const SizedBox(height: 12),
-                      Text(
-                        'Universal Dialer',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                              fontWeight: FontWeight.bold,
+                      // Brand emblem
+                      Container(
+                        width: 68,
+                        height: 68,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [
+                              scheme.primary,
+                              const Color(0xFF7C3AED),
+                            ],
+                          ),
+                          borderRadius: BorderRadius.circular(20),
+                          boxShadow: [
+                            BoxShadow(
+                              color: scheme.primary.withValues(alpha: 0.28),
+                              blurRadius: 20,
+                              offset: const Offset(0, 8),
                             ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Connects to any website using our SDK',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Colors.grey.shade400,
-                            ),
-                      ),
-                      const SizedBox(height: 20),
-                      SegmentedButton<int>(
-                        segments: const [
-                          ButtonSegment(value: 0, label: Text('Pair Website')),
-                          ButtonSegment(value: 1, label: Text('Email Login')),
-                        ],
-                        selected: {_authMode},
-                        onSelectionChanged: (s) => setState(() {
-                          _authMode = s.first;
-                          _error = null;
-                        }),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.phone_in_talk_rounded,
+                          size: 32,
+                          color: Colors.white,
+                        ),
                       ),
                       const SizedBox(height: 18),
-                      TextField(
-                        controller: _serverCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Dialer API Server URL',
-                          hintText: 'http://192.168.1.5:3000',
-                          border: OutlineInputBorder(),
-                        ),
+                      Text(
+                        'Universal Dialer',
+                        style: textTheme.headlineSmall,
+                        textAlign: TextAlign.center,
                       ),
-                      const SizedBox(height: 12),
-                      if (_authMode == 0) ...[
-                        TextField(
-                          controller: _pairCodeCtrl,
-                          keyboardType: TextInputType.number,
-                          maxLength: 6,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 24, letterSpacing: 8, fontWeight: FontWeight.bold),
-                          decoration: const InputDecoration(
-                            labelText: '6-Digit Pairing Code',
-                            hintText: '123456',
-                            counterText: '',
-                            border: OutlineInputBorder(),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Pair securely with any website using our SDK',
+                        style: textTheme.bodySmall?.copyWith(fontSize: 13.5),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 24),
+
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(22),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              SegmentedButton<int>(
+                                showSelectedIcon: false,
+                                segments: const [
+                                  ButtonSegment(
+                                    value: 0,
+                                    icon: Icon(Icons.qr_code_2_rounded, size: 17),
+                                    label: Text('Pair Website'),
+                                  ),
+                                  ButtonSegment(
+                                    value: 1,
+                                    icon: Icon(Icons.person_outline_rounded, size: 17),
+                                    label: Text('Email Login'),
+                                  ),
+                                ],
+                                selected: {_authMode},
+                                onSelectionChanged: (s) => setState(() {
+                                  _authMode = s.first;
+                                  _error = null;
+                                }),
+                              ),
+                              const SizedBox(height: 20),
+                              TextField(
+                                controller: _serverCtrl,
+                                keyboardType: TextInputType.url,
+                                decoration: const InputDecoration(
+                                  labelText: 'Dialer API Server URL',
+                                  hintText: 'https://dialer-api.vidyaloans.in',
+                                  prefixIcon: Icon(Icons.dns_outlined, size: 20),
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              if (_authMode == 0) ...[
+                                TextField(
+                                  controller: _pairCodeCtrl,
+                                  keyboardType: TextInputType.number,
+                                  maxLength: 6,
+                                  textAlign: TextAlign.center,
+                                  style: textTheme.headlineSmall?.copyWith(
+                                    letterSpacing: 10,
+                                    fontFeatures: const [FontFeature.tabularFigures()],
+                                  ),
+                                  decoration: const InputDecoration(
+                                    labelText: '6-Digit Pairing Code',
+                                    hintText: '••••••',
+                                    counterText: '',
+                                    contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: scheme.surfaceContainerHighest,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(Icons.info_outline_rounded, size: 16, color: scheme.onSurfaceVariant),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          'Find this code under Settings → Connect to Dialer App on your website.',
+                                          style: textTheme.bodySmall?.copyWith(fontSize: 12),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ] else ...[
+                                TextField(
+                                  controller: _emailCtrl,
+                                  keyboardType: TextInputType.emailAddress,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Email',
+                                    prefixIcon: Icon(Icons.mail_outline_rounded, size: 20),
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                TextField(
+                                  controller: _passCtrl,
+                                  obscureText: _obscurePass,
+                                  decoration: InputDecoration(
+                                    labelText: 'Password',
+                                    prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
+                                    suffixIcon: IconButton(
+                                      onPressed: () => setState(() => _obscurePass = !_obscurePass),
+                                      icon: Icon(
+                                        _obscurePass
+                                            ? Icons.visibility_outlined
+                                            : Icons.visibility_off_outlined,
+                                        size: 20,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                TextField(
+                                  controller: _slugCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Company Slug (optional)',
+                                    prefixIcon: Icon(Icons.business_outlined, size: 20),
+                                  ),
+                                ),
+                              ],
+                              if (_error != null) ...[
+                                const SizedBox(height: 14),
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.danger.withValues(alpha: 0.1),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: AppColors.danger.withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.error_outline_rounded,
+                                          size: 18, color: AppColors.danger),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          _error!,
+                                          style: const TextStyle(
+                                            color: AppColors.danger,
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 20),
+                              FilledButton.icon(
+                                onPressed: _loading
+                                    ? null
+                                    : (_authMode == 0 ? _pairWithWebsite : _signIn),
+                                icon: _loading
+                                    ? const SizedBox(
+                                        height: 18,
+                                        width: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2.2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : Icon(
+                                        _authMode == 0
+                                            ? Icons.link_rounded
+                                            : Icons.login_rounded,
+                                        size: 19,
+                                      ),
+                                label: Text(
+                                  _authMode == 0 ? 'Connect to Website' : 'Sign In & Connect',
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Enter the 6-digit code displayed on your company website to link this phone.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 12, color: Colors.grey.shade400),
-                        ),
-                      ] else ...[
-                        TextField(
-                          controller: _emailCtrl,
-                          keyboardType: TextInputType.emailAddress,
-                          decoration: const InputDecoration(
-                            labelText: 'Email',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _passCtrl,
-                          obscureText: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Password',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _slugCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Company Slug (optional)',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                      ],
-                      if (_error != null) ...[
-                        const SizedBox(height: 12),
-                        Text(_error!, style: const TextStyle(color: Colors.redAccent)),
-                      ],
-                      const SizedBox(height: 20),
-                      FilledButton(
-                        onPressed: _loading ? null : (_authMode == 0 ? _pairWithWebsite : _signIn),
-                        child: _loading
-                            ? const SizedBox(
-                                height: 18,
-                                width: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : Text(_authMode == 0 ? 'Connect to Website' : 'Sign In & Connect'),
                       ),
                     ],
                   ),
                 ),
               ),
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -281,12 +434,14 @@ class ControlHome extends StatefulWidget {
   final DialerApiClient api;
   final String userLabel;
   final String companyLabel;
+  final VoidCallback onToggleTheme;
 
   const ControlHome({
     super.key,
     required this.api,
     required this.userLabel,
     required this.companyLabel,
+    required this.onToggleTheme,
   });
 
   @override
@@ -439,9 +594,9 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
         _useSim = true;
         _simPermNote = direct
             ? (hangupOk
-                ? 'SIM permissions + keep-alive active (auto-returns & dials next when call ends)'
-                : 'Direct call + keep-alive active (hangup permission denied — end calls manually)')
-            : 'CALL_PHONE denied — dialer screen will open instead of auto-dialing';
+                ? 'Permissions & keep-alive active — auto-returns & dials next.'
+                : 'Direct call active (hangup permission denied — end calls manually).')
+            : 'Call permission denied — dialer screen will open instead.';
         _banner = 'Real SIM Mode active';
       });
     } catch (e) {
@@ -468,7 +623,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         _socketConnected = true;
-        _banner = 'Mobile session connected. Waiting for web dashboard...';
+        _banner = 'Mobile session connected. Waiting for website...';
       });
       _heartbeatTimer?.cancel();
       _heartbeatTimer = Timer.periodic(const Duration(seconds: 5), (_) {
@@ -568,7 +723,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
         _simSawOffhook = false;
         _simCallEnded = false;
         _banner = _useSim && !ended
-            ? 'Campaign stopped ($reason) — Android blocked auto-hangup; please end call manually'
+            ? 'Campaign stopped ($reason) — end the active call manually'
             : 'Hard hangup executed ($reason)';
       });
       _loadCampaigns();
@@ -583,8 +738,8 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       _webConnected = web;
       if (_activeCall == null && _activeCampaignStatus != 'running') {
         _banner = ready
-            ? 'Both Web & Mobile ready. Start campaign from Web.'
-            : 'Mobile connected. Open & connect Web dashboard to start.';
+            ? 'Both Website & Mobile are ready to call.'
+            : 'Mobile connected. Connect the website to start.';
       }
     });
   }
@@ -626,7 +781,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       _notesCtrl.clear();
       _optOutChecked = false;
       _banner = _useSim && _autoAdvanceSim
-          ? 'Saved: $outcome — dialing next number shortly...'
+          ? 'Saved: $outcome — dialing next number...'
           : 'Saved outcome: $outcome';
     });
     _loadCampaigns();
@@ -646,7 +801,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       if (mounted) {
         setState(() {
           _wrapUpCall = null;
-          _banner = 'Disposition saved: $disposition';
+          _banner = 'Disposition saved: ${disposition.replaceAll('_', ' ')}';
         });
       }
     } catch (e) {
@@ -675,7 +830,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
     _socket?.dispose();
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
+      MaterialPageRoute(builder: (_) => LoginScreen(onToggleTheme: widget.onToggleTheme)),
     );
   }
 
@@ -687,58 +842,181 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
     return Scaffold(
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        titleSpacing: 16,
+        title: Row(
           children: [
-            Text(widget.companyLabel, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            Text('${widget.userLabel} • ${_provider.toUpperCase()}', style: const TextStyle(fontSize: 12)),
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: scheme.primaryContainer,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(Icons.phone_in_talk_rounded, size: 18, color: scheme.primary),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.companyLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.titleMedium?.copyWith(fontSize: 15, height: 1.15),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    '${widget.userLabel}  •  ${_provider.toUpperCase()}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
           ],
         ),
         actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _loadCampaigns),
-          IconButton(icon: const Icon(Icons.logout), onPressed: _logout),
+          _ThemeToggleButton(onPressed: widget.onToggleTheme),
+          IconButton(
+            tooltip: 'Refresh Campaigns',
+            icon: const Icon(Icons.refresh_rounded, size: 20),
+            onPressed: _loadCampaigns,
+          ),
+          IconButton(
+            tooltip: 'Disconnect & Sign Out',
+            icon: const Icon(Icons.logout_rounded, size: 20),
+            onPressed: _logout,
+          ),
+          const SizedBox(width: 4),
         ],
       ),
       body: _tabIndex == 0 ? _buildLiveTab() : _buildCampaignsTab(),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (i) => setState(() => _tabIndex = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.sensors), label: 'Live Control'),
-          NavigationDestination(icon: Icon(Icons.list_alt), label: 'Campaigns'),
-        ],
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: scheme.outline, width: 1)),
+        ),
+        child: NavigationBar(
+          selectedIndex: _tabIndex,
+          onDestinationSelected: (i) => setState(() => _tabIndex = i),
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.sensors_rounded),
+              label: 'Live Control',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.list_alt_rounded),
+              label: 'Campaigns',
+            ),
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildLiveTab() {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final bothReady = _socketConnected && _webConnected;
+
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: [
+        // Dual session status pills
         Row(
           children: [
-            Expanded(child: _SessionChip(label: 'Mobile App', connected: _socketConnected)),
-            const SizedBox(width: 10),
-            Expanded(child: _SessionChip(label: 'Web Dashboard', connected: _webConnected)),
+            Expanded(
+              child: _SessionTile(
+                icon: Icons.smartphone_rounded,
+                label: 'Mobile App',
+                connected: _socketConnected,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _SessionTile(
+                icon: Icons.language_rounded,
+                label: 'Website',
+                connected: _webConnected,
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 12),
+
+        // Live status banner
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: (bothReady ? AppColors.success : AppColors.warning)
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(
+                    bothReady ? Icons.verified_user_rounded : Icons.wifi_tethering_error_rounded,
+                    size: 20,
+                    color: bothReady ? AppColors.success : AppColors.warning,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _banner,
+                        style: textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      if (_lastStopReason != null && _lastStopReason!.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          'Last stop: ${_lastStopReason!.replaceAll('_', ' ')}',
+                          style: textTheme.bodySmall?.copyWith(fontSize: 12),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Calling mode selector
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.sim_card, size: 18),
+                    Icon(Icons.sim_card_outlined, size: 19, color: scheme.primary),
                     const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text('Calling Mode', style: TextStyle(fontWeight: FontWeight.w600)),
+                    Expanded(
+                      child: Text(
+                        'Calling Mode',
+                        style: textTheme.titleMedium?.copyWith(fontSize: 14),
+                      ),
                     ),
                     SegmentedButton<bool>(
+                      showSelectedIcon: false,
                       segments: const [
                         ButtonSegment(value: false, label: Text('Sandbox')),
                         ButtonSegment(value: true, label: Text('Real SIM')),
@@ -749,66 +1027,62 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
                   ],
                 ),
                 if (_simPermNote != null) ...[
-                  const SizedBox(height: 6),
-                  Text(_simPermNote!, style: TextStyle(fontSize: 11, color: Colors.amberAccent.shade100)),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: AppColors.warning.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      _simPermNote!,
+                      style: textTheme.bodySmall?.copyWith(
+                        fontSize: 11.5,
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFFFCD34D)
+                            : const Color(0xFF92400E),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
                 ],
-                if (_useSim)
+                if (_useSim) ...[
+                  const SizedBox(height: 8),
+                  const Divider(),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     dense: true,
-                    title: const Text('Auto-dial next call when call ends', style: TextStyle(fontSize: 13)),
+                    title: Text(
+                      'Auto-dial next call when call ends',
+                      style: textTheme.bodyMedium?.copyWith(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
                     value: _autoAdvanceSim,
                     onChanged: (v) {
                       if (!v) _cancelAutoNext();
                       setState(() => _autoAdvanceSim = v);
                     },
                   ),
+                ],
               ],
             ),
           ),
         ),
-        const SizedBox(height: 12),
-        Card(
-          child: ListTile(
-            leading: Icon(
-              _socketConnected && _webConnected ? Icons.verified_user : Icons.warning_amber_rounded,
-              color: _socketConnected && _webConnected ? Colors.greenAccent : Colors.amberAccent,
-            ),
-            title: Text(_banner),
-            subtitle: _lastStopReason != null ? Text('Last stop reason: $_lastStopReason') : null,
-          ),
-        ),
         const SizedBox(height: 16),
+
+        // Main state area
         if (_activeCall != null) _buildActiveCallCard(_activeCall!),
         if (_activeCall == null && _wrapUpCall != null) _buildWrapUpCard(_wrapUpCall!),
-        if (_activeCall == null && _wrapUpCall == null)
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                children: [
-                  Icon(Icons.headset_mic_outlined, size: 48, color: Colors.blueGrey.shade300),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'No active call right now',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Keep this screen open. If this app or the connected website disconnects, running campaigns stop and hang up automatically.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.grey.shade400, fontSize: 13),
-                  ),
-                ],
-              ),
-            ),
-          ),
+        if (_activeCall == null && _wrapUpCall == null) _buildIdleCard(),
+
         if (_activeCampaignId != null && _activeCampaignStatus == 'running') ...[
           const SizedBox(height: 16),
           FilledButton.icon(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
             onPressed: _emergencyStop,
-            icon: const Icon(Icons.call_end),
+            icon: const Icon(Icons.call_end_rounded, size: 20),
             label: const Text('Emergency Stop & Hard Hangup'),
           ),
         ],
@@ -816,70 +1090,188 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildActiveCallCard(ActiveCall call) {
+  Widget _buildIdleCard() {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
     return Card(
-      color: const Color(0xFF172554),
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 34),
         child: Column(
           children: [
-            Chip(
-              label: Text(
-                '${call.callCategory.toUpperCase()} • ${_useSim ? 'REAL SIM' : 'SANDBOX'}',
-                style: const TextStyle(fontSize: 11),
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest,
+                shape: BoxShape.circle,
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              call.contactName ?? 'Customer',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 4),
-            Text(call.phone, style: const TextStyle(fontSize: 22, letterSpacing: 1)),
-            const SizedBox(height: 8),
-            Text(
-              _formatDuration(_elapsedSeconds),
-              style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w300),
+              child: Icon(
+                Icons.headset_mic_outlined,
+                size: 30,
+                color: scheme.primary,
+              ),
             ),
             const SizedBox(height: 16),
-            if (call.simulated) ...[
-              Text(
-                _useSim
-                    ? (_autoNextSeconds > 0
-                        ? 'Dialing next in ${_autoNextSeconds}s — tap below to override outcome:'
-                        : (_simCallEnded
-                            ? 'SIM call finished — confirm outcome to dial next:'
-                            : 'Confirm outcome after the SIM call ends:'))
-                    : 'Select simulated call outcome:',
-                style: const TextStyle(fontSize: 12),
-                textAlign: TextAlign.center,
-              ),
-              if (_autoNextSeconds > 0)
-                TextButton(
-                  onPressed: _cancelAutoNext,
-                  child: const Text('Pause auto-next'),
-                ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.center,
-                children: [
-                  for (final o in ['answered', 'no_answer', 'busy', 'failed'])
-                    FilledButton.tonal(
-                      onPressed: () => _reportMockOutcome(o),
-                      child: Text(o.replaceAll('_', ' ').toUpperCase()),
-                    ),
-                ],
-              ),
-            ],
+            Text(
+              'Ready for Calls',
+              style: textTheme.titleMedium?.copyWith(fontSize: 17),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Keep this screen open. If this app or the connected website disconnects, running campaigns stop and hang up automatically.',
+              textAlign: TextAlign.center,
+              style: textTheme.bodySmall?.copyWith(fontSize: 13),
+            ),
           ],
         ),
       ),
     );
   }
 
+  Widget _buildActiveCallCard(ActiveCall call) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: isDark
+              ? [const Color(0xFF231F54), const Color(0xFF15192B)]
+              : [const Color(0xFFEEECFF), const Color(0xFFFFFFFF)],
+        ),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.35),
+          width: 1.2,
+        ),
+      ),
+      padding: const EdgeInsets.all(22),
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const _StatusDot(active: true, size: 7),
+                const SizedBox(width: 6),
+                Text(
+                  '${call.callCategory.toUpperCase()}  •  ${_useSim ? 'REAL SIM' : 'SANDBOX'}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.5,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            call.contactName ?? 'Customer',
+            style: textTheme.titleLarge?.copyWith(fontSize: 20),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            call.phone,
+            style: textTheme.headlineSmall?.copyWith(
+              fontSize: 22,
+              letterSpacing: 0.8,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            _formatDuration(_elapsedSeconds),
+            style: textTheme.headlineSmall?.copyWith(
+              fontSize: 34,
+              fontWeight: FontWeight.w300,
+              color: Theme.of(context).colorScheme.primary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          if (call.simulated) ...[
+            const SizedBox(height: 18),
+            Text(
+              _useSim
+                  ? (_autoNextSeconds > 0
+                      ? 'Dialing next in ${_autoNextSeconds}s — tap to override outcome'
+                      : (_simCallEnded
+                          ? 'SIM call finished — confirm outcome to dial next'
+                          : 'Confirm outcome after the SIM call ends'))
+                  : 'Select call outcome',
+              style: textTheme.bodySmall?.copyWith(fontSize: 12.5),
+              textAlign: TextAlign.center,
+            ),
+            if (_autoNextSeconds > 0) ...[
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: _autoNextSeconds / 4.0,
+                  minHeight: 5,
+                  color: AppColors.warning,
+                  backgroundColor: AppColors.warning.withValues(alpha: 0.18),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: _cancelAutoNext,
+                icon: const Icon(Icons.pause_circle_outline_rounded, size: 17),
+                label: const Text('Pause auto-next'),
+              ),
+            ] else
+              const SizedBox(height: 12),
+            GridView.count(
+              crossAxisCount: 2,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: 2.8,
+              children: [
+                _OutcomeButton(
+                  label: 'Answered',
+                  icon: Icons.check_circle_outline_rounded,
+                  color: AppColors.success,
+                  onTap: () => _reportMockOutcome('answered'),
+                ),
+                _OutcomeButton(
+                  label: 'No Answer',
+                  icon: Icons.phone_missed_rounded,
+                  color: AppColors.warning,
+                  onTap: () => _reportMockOutcome('no_answer'),
+                ),
+                _OutcomeButton(
+                  label: 'Busy',
+                  icon: Icons.phone_locked_rounded,
+                  color: Theme.of(context).colorScheme.primary,
+                  onTap: () => _reportMockOutcome('busy'),
+                ),
+                _OutcomeButton(
+                  label: 'Failed',
+                  icon: Icons.error_outline_rounded,
+                  color: AppColors.danger,
+                  onTap: () => _reportMockOutcome('failed'),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildWrapUpCard(ActiveCall call) {
+    final textTheme = Theme.of(context).textTheme;
     const dispositions = [
       'interested',
       'callback_requested',
@@ -889,42 +1281,62 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       'wrong_number',
       'opted_out',
     ];
+
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Wrap-Up: ${call.contactName ?? call.phoneMasked}',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            Row(
+              children: [
+                Icon(Icons.edit_note_rounded, color: Theme.of(context).colorScheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Wrap-Up: ${call.contactName ?? call.phoneMasked}',
+                    style: textTheme.titleMedium?.copyWith(fontSize: 15),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 14),
             TextField(
               controller: _notesCtrl,
               maxLines: 2,
               decoration: const InputDecoration(
-                labelText: 'Notes (optional)',
-                border: OutlineInputBorder(),
+                labelText: 'Call notes (optional)',
               ),
             ),
-            CheckboxListTile(
+            const SizedBox(height: 6),
+            SwitchListTile(
               contentPadding: EdgeInsets.zero,
+              dense: true,
               value: _optOutChecked,
-              onChanged: (v) => setState(() => _optOutChecked = v ?? false),
-              title: const Text('Add number to DND / Opt-out list'),
+              onChanged: (v) => setState(() => _optOutChecked = v),
+              title: Text(
+                'Add number to DND / Opt-out list',
+                style: textTheme.bodyMedium?.copyWith(fontSize: 13),
+              ),
             ),
+            const SizedBox(height: 10),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
                 for (final d in dispositions)
                   ActionChip(
-                    label: Text(d.replaceAll('_', ' ')),
+                    label: Text(
+                      d
+                          .split('_')
+                          .map((w) => w[0].toUpperCase() + w.substring(1))
+                          .join(' '),
+                    ),
                     onPressed: () => _saveDisposition(d),
                   ),
               ],
             ),
+            const SizedBox(height: 6),
             TextButton(
               onPressed: () => setState(() => _wrapUpCall = null),
               child: const Text('Skip wrap-up'),
@@ -936,17 +1348,40 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
   }
 
   Widget _buildCampaignsTab() {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
     if (_loadingCampaigns && _campaigns.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
     if (_campaigns.isEmpty) {
-      return const Center(child: Text('No campaigns yet. Create one from the web dashboard.'));
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.campaign_outlined, size: 48, color: scheme.onSurfaceVariant),
+              const SizedBox(height: 12),
+              Text('No campaigns yet', style: textTheme.titleMedium),
+              const SizedBox(height: 4),
+              Text(
+                'Start a campaign from your connected website and track live progress here.',
+                textAlign: TextAlign.center,
+                style: textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      );
     }
+
     return RefreshIndicator(
       onRefresh: _loadCampaigns,
-      child: ListView.builder(
+      child: ListView.separated(
         padding: const EdgeInsets.all(16),
         itemCount: _campaigns.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 12),
         itemBuilder: (context, idx) {
           final c = _campaigns[idx] as Map<String, dynamic>;
           final total = (c['total_contacts'] as num?)?.toInt() ?? 0;
@@ -956,37 +1391,92 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
           final status = c['status']?.toString() ?? 'draft';
           final stopReason = c['stop_reason']?.toString();
 
+          final statusColor = status == 'running'
+              ? AppColors.success
+              : status == 'stopped'
+                  ? AppColors.warning
+                  : status == 'completed'
+                      ? scheme.primary
+                      : scheme.onSurfaceVariant;
+
           return Card(
-            margin: const EdgeInsets.only(bottom: 12),
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Expanded(
                         child: Text(
                           c['name']?.toString() ?? 'Campaign',
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          style: textTheme.titleMedium?.copyWith(fontSize: 15),
                         ),
                       ),
-                      Chip(label: Text(status.toUpperCase())),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: statusColor.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          status.toUpperCase(),
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.4,
+                            color: statusColor,
+                          ),
+                        ),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Category: ${c['call_category']} • Total: $total • Answered: ${c['answered_count'] ?? 0} • Interrupted: ${c['interrupted_count'] ?? 0}',
-                    style: TextStyle(fontSize: 12, color: Colors.grey.shade400),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 14,
+                    runSpacing: 4,
+                    children: [
+                      _MiniStat(label: 'Category', value: c['call_category']?.toString() ?? '-'),
+                      _MiniStat(label: 'Total', value: '$total'),
+                      _MiniStat(label: 'Answered', value: '${c['answered_count'] ?? 0}'),
+                      _MiniStat(label: 'Interrupted', value: '${c['interrupted_count'] ?? 0}'),
+                    ],
                   ),
                   if (stopReason != null && stopReason.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text('Stop reason: $stopReason',
-                        style: const TextStyle(fontSize: 12, color: Colors.amberAccent)),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Stop reason: ${stopReason.replaceAll('_', ' ')}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.warning,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ],
-                  const SizedBox(height: 10),
-                  LinearProgressIndicator(value: progress),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: LinearProgressIndicator(
+                            value: progress,
+                            minHeight: 7,
+                            backgroundColor: scheme.surfaceContainerHighest,
+                            color: statusColor,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        '${(progress * 100).round()}%',
+                        style: textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -997,38 +1487,150 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
   }
 }
 
-class _SessionChip extends StatelessWidget {
+class _SessionTile extends StatelessWidget {
+  final IconData icon;
   final String label;
   final bool connected;
 
-  const _SessionChip({required this.label, required this.connected});
+  const _SessionTile({
+    required this.icon,
+    required this.label,
+    required this.connected,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final color = connected ? Colors.greenAccent : Colors.redAccent;
+    final color = connected ? AppColors.success : AppColors.danger;
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: const Color(0xFF111827),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withValues(alpha: 0.5)),
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.4), width: 1.1),
       ),
       child: Row(
         children: [
-          Container(
-            width: 10,
-            height: 10,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 8),
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: 9),
           Expanded(
-            child: Text(
-              '$label: ${connected ? 'ON' : 'OFF'}',
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: textTheme.bodySmall?.copyWith(fontSize: 11)),
+                Row(
+                  children: [
+                    _StatusDot(active: connected, size: 7),
+                    const SizedBox(width: 5),
+                    Text(
+                      connected ? 'Online' : 'Offline',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: color,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _StatusDot extends StatelessWidget {
+  final bool active;
+  final double size;
+  const _StatusDot({required this.active, this.size = 8});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: active ? AppColors.success : AppColors.danger,
+        shape: BoxShape.circle,
+      ),
+    );
+  }
+}
+
+class _OutcomeButton extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _OutcomeButton({
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: color.withValues(alpha: 0.13),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: color.withValues(alpha: 0.35)),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 17, color: color),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniStat extends StatelessWidget {
+  final String label;
+  final String value;
+  const _MiniStat({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('$label: ', style: textTheme.bodySmall?.copyWith(fontSize: 12)),
+        Text(
+          value,
+          style: textTheme.bodySmall?.copyWith(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: Theme.of(context).colorScheme.onSurface,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
     );
   }
 }
