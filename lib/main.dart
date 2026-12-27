@@ -81,20 +81,12 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _pairCodeCtrl = TextEditingController();
-  final _emailCtrl = TextEditingController();
-  final _passCtrl = TextEditingController();
-  final _slugCtrl = TextEditingController();
-  int _authMode = 0; // 0 = Pair with any website (primary), 1 = Direct Sign In
   bool _loading = false;
-  bool _obscurePass = true;
   String? _error;
 
   @override
   void dispose() {
     _pairCodeCtrl.dispose();
-    _emailCtrl.dispose();
-    _passCtrl.dispose();
-    _slugCtrl.dispose();
     super.dispose();
   }
 
@@ -117,38 +109,6 @@ class _LoginScreenState extends State<LoginScreen> {
             api: api,
             userLabel: user['name']?.toString() ?? user['email']?.toString() ?? 'Agent',
             companyLabel: partnerSite,
-            onToggleTheme: widget.onToggleTheme,
-          ),
-        ),
-      );
-    } catch (e) {
-      setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _signIn() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final api = DialerApiClient(serverUrl: _defaultServer);
-      final data = await api.login(
-        email: _emailCtrl.text,
-        password: _passCtrl.text,
-        companySlug: _slugCtrl.text,
-      );
-      if (!mounted) return;
-      final user = data['user'] as Map<String, dynamic>? ?? {};
-      final company = data['company'] as Map<String, dynamic>? ?? {};
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => ControlHome(
-            api: api,
-            userLabel: user['name']?.toString() ?? user['email']?.toString() ?? 'Agent',
-            companyLabel: company['name']?.toString() ?? 'Company',
             onToggleTheme: widget.onToggleTheme,
           ),
         ),
@@ -231,100 +191,42 @@ class _LoginScreenState extends State<LoginScreen> {
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              SegmentedButton<int>(
-                                showSelectedIcon: false,
-                                segments: const [
-                                  ButtonSegment(
-                                    value: 0,
-                                    icon: Icon(Icons.qr_code_2_rounded, size: 17),
-                                    label: Text('Pair Website'),
-                                  ),
-                                  ButtonSegment(
-                                    value: 1,
-                                    icon: Icon(Icons.person_outline_rounded, size: 17),
-                                    label: Text('Email Login'),
-                                  ),
-                                ],
-                                selected: {_authMode},
-                                onSelectionChanged: (s) => setState(() {
-                                  _authMode = s.first;
-                                  _error = null;
-                                }),
+                              TextField(
+                                controller: _pairCodeCtrl,
+                                keyboardType: TextInputType.number,
+                                maxLength: 6,
+                                textAlign: TextAlign.center,
+                                style: textTheme.headlineSmall?.copyWith(
+                                  letterSpacing: 10,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                                decoration: const InputDecoration(
+                                  labelText: '6-Digit Pairing Code',
+                                  hintText: '••••••',
+                                  counterText: '',
+                                  contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+                                ),
                               ),
-                              const SizedBox(height: 20),
-                              if (_authMode == 0) ...[
-                                TextField(
-                                  controller: _pairCodeCtrl,
-                                  keyboardType: TextInputType.number,
-                                  maxLength: 6,
-                                  textAlign: TextAlign.center,
-                                  style: textTheme.headlineSmall?.copyWith(
-                                    letterSpacing: 10,
-                                    fontFeatures: const [FontFeature.tabularFigures()],
-                                  ),
-                                  decoration: const InputDecoration(
-                                    labelText: '6-Digit Pairing Code',
-                                    hintText: '••••••',
-                                    counterText: '',
-                                    contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 18),
-                                  ),
+                              const SizedBox(height: 12),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                decoration: BoxDecoration(
+                                  color: scheme.surfaceContainerHighest,
+                                  borderRadius: BorderRadius.circular(12),
                                 ),
-                                const SizedBox(height: 10),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                  decoration: BoxDecoration(
-                                    color: scheme.surfaceContainerHighest,
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Icon(Icons.info_outline_rounded, size: 16, color: scheme.onSurfaceVariant),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          'Find this code under Settings → Connect to Dialer App on your website.',
-                                          style: textTheme.bodySmall?.copyWith(fontSize: 12),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ] else ...[
-                                TextField(
-                                  controller: _emailCtrl,
-                                  keyboardType: TextInputType.emailAddress,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Email',
-                                    prefixIcon: Icon(Icons.mail_outline_rounded, size: 20),
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                                TextField(
-                                  controller: _passCtrl,
-                                  obscureText: _obscurePass,
-                                  decoration: InputDecoration(
-                                    labelText: 'Password',
-                                    prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
-                                    suffixIcon: IconButton(
-                                      onPressed: () => setState(() => _obscurePass = !_obscurePass),
-                                      icon: Icon(
-                                        _obscurePass
-                                            ? Icons.visibility_outlined
-                                            : Icons.visibility_off_outlined,
-                                        size: 20,
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.info_outline_rounded, size: 16, color: scheme.onSurfaceVariant),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'Find this code under Settings → Connect to Dialer App on your website.',
+                                        style: textTheme.bodySmall?.copyWith(fontSize: 12),
                                       ),
                                     ),
-                                  ),
+                                  ],
                                 ),
-                                const SizedBox(height: 12),
-                                TextField(
-                                  controller: _slugCtrl,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Company Slug (optional)',
-                                    prefixIcon: Icon(Icons.business_outlined, size: 20),
-                                  ),
-                                ),
-                              ],
+                              ),
                               if (_error != null) ...[
                                 const SizedBox(height: 14),
                                 Container(
@@ -357,9 +259,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               ],
                               const SizedBox(height: 20),
                               FilledButton.icon(
-                                onPressed: _loading
-                                    ? null
-                                    : (_authMode == 0 ? _pairWithWebsite : _signIn),
+                                onPressed: _loading ? null : _pairWithWebsite,
                                 icon: _loading
                                     ? const SizedBox(
                                         height: 18,
@@ -369,15 +269,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                           color: Colors.white,
                                         ),
                                       )
-                                    : Icon(
-                                        _authMode == 0
-                                            ? Icons.link_rounded
-                                            : Icons.login_rounded,
-                                        size: 19,
-                                      ),
-                                label: Text(
-                                  _authMode == 0 ? 'Connect to Website' : 'Sign In & Connect',
-                                ),
+                                    : const Icon(Icons.link_rounded, size: 19),
+                                label: const Text('Connect to Website'),
                               ),
                             ],
                           ),
@@ -437,18 +330,17 @@ class ControlHome extends StatefulWidget {
 }
 
 class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
-  final TestCall _testCall = TestCall();
   final SimCall _simCall = SimCall();
-  bool _useSim = false;
   bool _autoAdvanceSim = true;
   bool _simSawOffhook = false;
   bool _simCallEnded = false;
+  bool _simReady = false;
   int _autoNextSeconds = 0;
   Timer? _autoNextTimer;
   String? _simPermNote;
   StreamSubscription<String>? _simStateSub;
 
-  CallMethod get _calls => _useSim ? _simCall : _testCall;
+  CallMethod get _calls => _simCall;
 
   io.Socket? _socket;
   Timer? _heartbeatTimer;
@@ -457,7 +349,6 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
   int _tabIndex = 0;
   bool _socketConnected = false;
   bool _webConnected = false;
-  String _provider = 'mock';
   String _banner = 'Connecting to control server...';
   String? _lastStopReason;
   String? _activeCampaignId;
@@ -477,6 +368,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WakelockPlus.enable();
+    _initSimMode();
     _connectSocket();
     _loadCampaigns();
   }
@@ -536,26 +428,13 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Future<void> _setCallingMode(bool enableSim) async {
-    if (!enableSim) {
-      _cancelAutoNext();
-      _simStateSub?.cancel();
-      _simStateSub = null;
-      await _simCall.setKeepAlive(false);
-      setState(() {
-        _useSim = false;
-        _simPermNote = null;
-        _banner = 'Switched to Sandbox mode (no real calls)';
-      });
-      return;
-    }
-
+  Future<void> _initSimMode() async {
     try {
       final perms = await _simCall.requestPermissions();
       await _simCall.setKeepAlive(true);
       _simStateSub?.cancel();
       _simStateSub = _simCall.callStates.listen((state) {
-        if (!mounted || !_useSim || _activeCall == null) return;
+        if (!mounted || _activeCall == null) return;
         if (state == 'offhook') {
           _cancelAutoNext();
           setState(() {
@@ -578,20 +457,21 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
 
       final direct = perms['callPhone'] == true;
       final hangupOk = perms['answerPhoneCalls'] == true;
+      if (!mounted) return;
       setState(() {
-        _useSim = true;
+        _simReady = direct;
         _simPermNote = direct
             ? (hangupOk
                 ? 'Permissions & keep-alive active — auto-returns & dials next.'
                 : 'Direct call active (hangup permission denied — end calls manually).')
-            : 'Call permission denied — dialer screen will open instead.';
-        _banner = 'Real SIM Mode active';
+            : 'Call permission needed — tap Allow to dial directly from SIM.';
       });
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('SIM mode unavailable: $e')),
-        );
+        setState(() {
+          _simReady = false;
+          _simPermNote = 'Phone permissions not granted yet.';
+        });
       }
     }
   }
@@ -649,7 +529,6 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
     socket.on('connected', (data) {
       if (!mounted || data is! Map) return;
       _applySessions(data['sessions']);
-      setState(() => _provider = data['provider']?.toString() ?? 'mock');
     });
 
     socket.on('session_status', (data) {
@@ -704,7 +583,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
         callCategory: data['callCategory']?.toString() ?? 'service',
         simulated: data['simulated'] == true,
       );
-      String mode = 'sandbox';
+      String mode = 'direct';
       try {
         mode = await _calls.place(call.phone);
       } catch (e) {
@@ -722,9 +601,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
         _elapsedSeconds = 0;
         _simSawOffhook = false;
         _simCallEnded = false;
-        _banner = _useSim
-            ? (mode == 'direct' ? 'Placing real SIM call...' : 'Opened dialer — tap Call on screen')
-            : 'Simulated call active';
+        _banner = mode == 'direct' ? 'Placing real SIM call...' : 'Opened dialer — tap Call on screen';
       });
     });
 
@@ -739,7 +616,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
         _wrapUpCall = null;
         _simSawOffhook = false;
         _simCallEnded = false;
-        _banner = _useSim && !ended
+        _banner = !ended
             ? 'Campaign stopped ($reason) — end the active call manually'
             : 'Hard hangup executed ($reason)';
       });
@@ -794,10 +671,10 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
     });
     setState(() {
       _activeCall = null;
-      _wrapUpCall = _useSim && _autoAdvanceSim ? null : call;
+      _wrapUpCall = _autoAdvanceSim ? null : call;
       _notesCtrl.clear();
       _optOutChecked = false;
-      _banner = _useSim && _autoAdvanceSim
+      _banner = _autoAdvanceSim
           ? 'Saved: $outcome — dialing next number...'
           : 'Saved outcome: $outcome';
     });
@@ -889,7 +766,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
                   ),
                   const SizedBox(height: 1),
                   Text(
-                    '${widget.userLabel}  •  ${_provider.toUpperCase()}',
+                    widget.userLabel,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: textTheme.bodySmall?.copyWith(fontSize: 11.5),
@@ -1015,7 +892,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
         ),
         const SizedBox(height: 12),
 
-        // Calling mode selector
+        // Calling settings (SIM only)
         Card(
           child: Padding(
             padding: const EdgeInsets.all(14),
@@ -1028,19 +905,31 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Calling Mode',
+                        'SIM Calling',
                         style: textTheme.titleMedium?.copyWith(fontSize: 14),
                       ),
                     ),
-                    SegmentedButton<bool>(
-                      showSelectedIcon: false,
-                      segments: const [
-                        ButtonSegment(value: false, label: Text('Sandbox')),
-                        ButtonSegment(value: true, label: Text('Real SIM')),
-                      ],
-                      selected: {_useSim},
-                      onSelectionChanged: (s) => _setCallingMode(s.first),
-                    ),
+                    if (!_simReady)
+                      TextButton(
+                        onPressed: _initSimMode,
+                        child: const Text('Allow'),
+                      )
+                    else
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: AppColors.success.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Text(
+                          'READY',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.success,
+                          ),
+                        ),
+                      ),
                   ],
                 ),
                 if (_simPermNote != null) ...[
@@ -1048,7 +937,8 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     decoration: BoxDecoration(
-                      color: AppColors.warning.withValues(alpha: 0.1),
+                      color: (_simReady ? AppColors.success : AppColors.warning)
+                          .withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
@@ -1056,33 +946,31 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
                       style: textTheme.bodySmall?.copyWith(
                         fontSize: 11.5,
                         color: Theme.of(context).brightness == Brightness.dark
-                            ? const Color(0xFFFCD34D)
-                            : const Color(0xFF92400E),
+                            ? (_simReady ? const Color(0xFF6EE7B7) : const Color(0xFFFCD34D))
+                            : (_simReady ? const Color(0xFF065F46) : const Color(0xFF92400E)),
                         fontWeight: FontWeight.w500,
                       ),
                     ),
                   ),
                 ],
-                if (_useSim) ...[
-                  const SizedBox(height: 8),
-                  const Divider(),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: Text(
-                      'Auto-dial next call when call ends',
-                      style: textTheme.bodyMedium?.copyWith(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                      ),
+                const SizedBox(height: 8),
+                const Divider(),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(
+                    'Auto-dial next call when call ends',
+                    style: textTheme.bodyMedium?.copyWith(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
                     ),
-                    value: _autoAdvanceSim,
-                    onChanged: (v) {
-                      if (!v) _cancelAutoNext();
-                      setState(() => _autoAdvanceSim = v);
-                    },
                   ),
-                ],
+                  value: _autoAdvanceSim,
+                  onChanged: (v) {
+                    if (!v) _cancelAutoNext();
+                    setState(() => _autoAdvanceSim = v);
+                  },
+                ),
               ],
             ),
           ),
@@ -1180,7 +1068,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
                 const _StatusDot(active: true, size: 7),
                 const SizedBox(width: 6),
                 Text(
-                  '${call.callCategory.toUpperCase()}  •  ${_useSim ? 'REAL SIM' : 'SANDBOX'}',
+                  '${call.callCategory.toUpperCase()}  •  SIM CALL',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -1219,13 +1107,11 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
           if (call.simulated) ...[
             const SizedBox(height: 18),
             Text(
-              _useSim
-                  ? (_autoNextSeconds > 0
-                      ? 'Dialing next in ${_autoNextSeconds}s — tap to override outcome'
-                      : (_simCallEnded
-                          ? 'SIM call finished — confirm outcome to dial next'
-                          : 'Confirm outcome after the SIM call ends'))
-                  : 'Select call outcome',
+              _autoNextSeconds > 0
+                  ? 'Dialing next in ${_autoNextSeconds}s — tap to override outcome'
+                  : (_simCallEnded
+                      ? 'SIM call finished — confirm outcome to dial next'
+                      : 'Confirm outcome after the SIM call ends'),
               style: textTheme.bodySmall?.copyWith(fontSize: 12.5),
               textAlign: TextAlign.center,
             ),
