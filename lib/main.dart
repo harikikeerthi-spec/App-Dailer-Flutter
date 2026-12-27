@@ -80,7 +80,6 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _serverCtrl = TextEditingController(text: _defaultServer);
   final _pairCodeCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
@@ -92,7 +91,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
-    _serverCtrl.dispose();
     _pairCodeCtrl.dispose();
     _emailCtrl.dispose();
     _passCtrl.dispose();
@@ -106,7 +104,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _error = null;
     });
     try {
-      final api = DialerApiClient(serverUrl: _serverCtrl.text);
+      final api = DialerApiClient(serverUrl: _defaultServer);
       final data = await api.claimPairing(code: _pairCodeCtrl.text);
       if (!mounted) return;
       final user = data['user'] as Map<String, dynamic>? ?? {};
@@ -136,7 +134,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _error = null;
     });
     try {
-      final api = DialerApiClient(serverUrl: _serverCtrl.text);
+      final api = DialerApiClient(serverUrl: _defaultServer);
       final data = await api.login(
         email: _emailCtrl.text,
         password: _passCtrl.text,
@@ -254,16 +252,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                 }),
                               ),
                               const SizedBox(height: 20),
-                              TextField(
-                                controller: _serverCtrl,
-                                keyboardType: TextInputType.url,
-                                decoration: const InputDecoration(
-                                  labelText: 'Dialer API Server URL',
-                                  hintText: 'https://dialer-api.vidyaloans.in',
-                                  prefixIcon: Icon(Icons.dns_outlined, size: 20),
-                                ),
-                              ),
-                              const SizedBox(height: 14),
                               if (_authMode == 0) ...[
                                 TextField(
                                   controller: _pairCodeCtrl,
@@ -615,6 +603,8 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
           .setTransports(['websocket'])
           .setAuth({'token': widget.api.accessToken})
           .enableReconnection()
+          .setReconnectionAttempts(999)
+          .setReconnectionDelay(1500)
           .build(),
     );
     _socket = socket;
@@ -628,6 +618,14 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       _heartbeatTimer?.cancel();
       _heartbeatTimer = Timer.periodic(const Duration(seconds: 5), (_) {
         if (socket.connected) socket.emit('heartbeat');
+      });
+    });
+
+    socket.onConnectError((err) {
+      if (!mounted) return;
+      setState(() {
+        _socketConnected = false;
+        _banner = 'Connection error: $err';
       });
     });
 
@@ -647,12 +645,12 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       _applySessions(data['sessions']);
     });
 
-    socket.onDisconnect((_) {
+    socket.onDisconnect((reason) {
       _heartbeatTimer?.cancel();
       if (!mounted) return;
       setState(() {
         _socketConnected = false;
-        _banner = 'Disconnected — backend will auto-stop & hang up active calls';
+        _banner = 'Disconnected ($reason) — reconnecting...';
       });
     });
 
