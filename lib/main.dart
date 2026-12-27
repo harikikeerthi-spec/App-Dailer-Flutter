@@ -596,12 +596,18 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
     }
   }
 
+  String? _lastAuthError;
+
   void _connectSocket() {
+    final token = widget.api.accessToken ?? '';
     final socket = io.io(
       widget.api.baseUrl,
       io.OptionBuilder()
           .setTransports(['websocket'])
-          .setAuth({'token': widget.api.accessToken})
+          .setAuth({'token': token})
+          .setExtraHeaders({'Authorization': 'Bearer $token'})
+          .setQuery({'token': token})
+          .enableForceNew()
           .enableReconnection()
           .setReconnectionAttempts(999)
           .setReconnectionDelay(1500)
@@ -612,12 +618,23 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
     socket.onConnect((_) {
       if (!mounted) return;
       setState(() {
+        _lastAuthError = null;
         _socketConnected = true;
         _banner = 'Mobile session connected. Waiting for website...';
       });
       _heartbeatTimer?.cancel();
       _heartbeatTimer = Timer.periodic(const Duration(seconds: 5), (_) {
         if (socket.connected) socket.emit('heartbeat');
+      });
+    });
+
+    socket.on('auth_error', (data) {
+      if (!mounted) return;
+      final msg = data is Map ? data['message']?.toString() : data?.toString();
+      setState(() {
+        _lastAuthError = msg;
+        _socketConnected = false;
+        _banner = 'Auth rejected: ${msg ?? 'unknown'}';
       });
     });
 
@@ -650,7 +667,9 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         _socketConnected = false;
-        _banner = 'Disconnected ($reason) — reconnecting...';
+        _banner = _lastAuthError != null
+            ? 'Auth rejected: $_lastAuthError'
+            : 'Disconnected ($reason) — reconnecting...';
       });
     });
 
