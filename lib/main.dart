@@ -1250,21 +1250,6 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
     );
   }
 
-  String _formatTimestamp(dynamic raw) {
-    if (raw == null) return '';
-    final dt = DateTime.tryParse(raw.toString())?.toLocal();
-    if (dt == null) return '';
-    final now = DateTime.now();
-    final isToday = dt.year == now.year && dt.month == now.month && dt.day == now.day;
-    final hour12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
-    final min = dt.minute.toString().padLeft(2, '0');
-    final period = dt.hour >= 12 ? 'PM' : 'AM';
-    final time = '$hour12:$min $period';
-    if (isToday) return 'Today, $time';
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return '${dt.day} ${months[dt.month - 1]}, $time';
-  }
-
   Widget _buildHistoryTab() {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
@@ -1302,184 +1287,42 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
         separatorBuilder: (_, __) => const SizedBox(height: 10),
         itemBuilder: (context, idx) {
           final c = _campaigns[idx] as Map<String, dynamic>;
-          final rawName = c['name']?.toString().trim() ?? 'Call';
-          final displayName = rawName.startsWith('Call ') && rawName.length > 5
-              ? rawName.substring(5).trim()
-              : rawName;
-
-          final total = (c['total_contacts'] as num?)?.toInt() ?? 0;
+          final rawName = (c['name']?.toString() ?? '').trim();
+          final displayName = rawName.replaceFirst(RegExp(r'^call\s+', caseSensitive: false), '').trim();
           final answered = (c['answered_count'] as num?)?.toInt() ?? 0;
-          final noAnswer = (c['no_answer_count'] as num?)?.toInt() ?? 0;
-          final busy = (c['busy_count'] as num?)?.toInt() ?? 0;
-          final failed = (c['failed_count'] as num?)?.toInt() ?? 0;
-          final interrupted = (c['interrupted_count'] as num?)?.toInt() ?? 0;
-          final pending = (c['pending_count'] as num?)?.toInt() ?? 0;
-          final status = c['status']?.toString() ?? 'draft';
-          final stopReason = c['stop_reason']?.toString();
-          final ts = _formatTimestamp(c['started_at'] ?? c['created_at']);
-
-          final isSingle = total == 1;
-          String badgeLabel;
-          Color badgeColor;
-          IconData leadIcon;
-
-          if (status == 'running') {
-            badgeLabel = 'CALLING';
-            badgeColor = scheme.primary;
-            leadIcon = Icons.phone_in_talk_rounded;
-          } else if (isSingle) {
-            if (answered > 0) {
-              badgeLabel = 'ANSWERED';
-              badgeColor = AppColors.success;
-              leadIcon = Icons.call_made_rounded;
-            } else if (noAnswer > 0) {
-              badgeLabel = 'NO ANSWER';
-              badgeColor = AppColors.warning;
-              leadIcon = Icons.phone_missed_rounded;
-            } else if (busy > 0) {
-              badgeLabel = 'BUSY';
-              badgeColor = AppColors.warning;
-              leadIcon = Icons.phone_locked_rounded;
-            } else if (interrupted > 0 || status == 'stopped') {
-              badgeLabel = 'STOPPED';
-              badgeColor = AppColors.warning;
-              leadIcon = Icons.call_end_rounded;
-            } else if (failed > 0) {
-              badgeLabel = 'FAILED';
-              badgeColor = AppColors.danger;
-              leadIcon = Icons.error_outline_rounded;
-            } else {
-              badgeLabel = 'PENDING';
-              badgeColor = scheme.onSurfaceVariant;
-              leadIcon = Icons.schedule_rounded;
-            }
-          } else {
-            if (status == 'completed') {
-              badgeLabel = 'COMPLETED';
-              badgeColor = AppColors.success;
-              leadIcon = Icons.done_all_rounded;
-            } else if (status == 'stopped') {
-              badgeLabel = 'STOPPED';
-              badgeColor = AppColors.warning;
-              leadIcon = Icons.call_end_rounded;
-            } else {
-              badgeLabel = status.toUpperCase();
-              badgeColor = scheme.onSurfaceVariant;
-              leadIcon = Icons.list_alt_rounded;
-            }
-          }
-
-          final done = (total - pending).clamp(0, total);
-          final progress = total > 0 ? done / total : 0.0;
-          final missed = noAnswer + busy + failed;
-
-          final summaryText = isSingle
-              ? (ts.isNotEmpty ? ts : 'Single call')
-              : [
-                  if (ts.isNotEmpty) ts,
-                  '$total calls',
-                  '$answered answered',
-                  if (missed > 0) '$missed missed',
-                  if (interrupted > 0) '$interrupted stopped',
-                ].join('  •  ');
+          final isAnswered = answered > 0;
+          final badgeLabel = isAnswered ? 'Answered' : 'Not Answered';
+          final badgeColor = isAnswered ? AppColors.success : AppColors.danger;
 
           return Card(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
                 children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: badgeColor.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(leadIcon, size: 19, color: badgeColor),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              displayName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.titleMedium?.copyWith(fontSize: 14.5),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              summaryText,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.bodySmall?.copyWith(fontSize: 12),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: badgeColor.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          badgeLabel,
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.4,
-                            color: badgeColor,
-                          ),
-                        ),
-                      ),
-                    ],
+                  Expanded(
+                    child: Text(
+                      displayName.isNotEmpty ? displayName : rawName,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.titleMedium?.copyWith(fontSize: 15),
+                    ),
                   ),
-                  if (stopReason != null &&
-                      stopReason.isNotEmpty &&
-                      stopReason != 'completed') ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      'Stopped: ${stopReason.replaceAll('_', ' ')}',
-                      style: const TextStyle(
+                  const SizedBox(width: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: badgeColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      badgeLabel,
+                      style: TextStyle(
                         fontSize: 11.5,
-                        color: AppColors.warning,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w700,
+                        color: badgeColor,
                       ),
                     ),
-                  ],
-                  if (!isSingle && total > 0) ...[
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(999),
-                            child: LinearProgressIndicator(
-                              value: progress,
-                              minHeight: 5,
-                              backgroundColor: scheme.surfaceContainerHighest,
-                              color: badgeColor,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          '${(progress * 100).round()}%',
-                          style: textTheme.bodySmall?.copyWith(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+                  ),
                 ],
               ),
             ),
