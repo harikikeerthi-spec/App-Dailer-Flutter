@@ -779,7 +779,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
         actions: [
           _ThemeToggleButton(onPressed: widget.onToggleTheme),
           IconButton(
-            tooltip: 'Refresh Campaigns',
+            tooltip: 'Refresh History',
             icon: const Icon(Icons.refresh_rounded, size: 20),
             onPressed: _loadCampaigns,
           ),
@@ -791,7 +791,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
           const SizedBox(width: 4),
         ],
       ),
-      body: _tabIndex == 0 ? _buildLiveTab() : _buildCampaignsTab(),
+      body: _tabIndex == 0 ? _buildLiveTab() : _buildHistoryTab(),
       bottomNavigationBar: DecoratedBox(
         decoration: BoxDecoration(
           border: Border(top: BorderSide(color: scheme.outline, width: 1)),
@@ -805,8 +805,8 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
               label: 'Live Control',
             ),
             NavigationDestination(
-              icon: Icon(Icons.list_alt_rounded),
-              label: 'Campaigns',
+              icon: Icon(Icons.history_rounded),
+              label: 'History',
             ),
           ],
         ),
@@ -1250,7 +1250,22 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildCampaignsTab() {
+  String _formatTimestamp(dynamic raw) {
+    if (raw == null) return '';
+    final dt = DateTime.tryParse(raw.toString())?.toLocal();
+    if (dt == null) return '';
+    final now = DateTime.now();
+    final isToday = dt.year == now.year && dt.month == now.month && dt.day == now.day;
+    final hour12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final min = dt.minute.toString().padLeft(2, '0');
+    final period = dt.hour >= 12 ? 'PM' : 'AM';
+    final time = '$hour12:$min $period';
+    if (isToday) return 'Today, $time';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${dt.day} ${months[dt.month - 1]}, $time';
+  }
+
+  Widget _buildHistoryTab() {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
@@ -1264,12 +1279,12 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.campaign_outlined, size: 48, color: scheme.onSurfaceVariant),
+              Icon(Icons.history_rounded, size: 48, color: scheme.onSurfaceVariant),
               const SizedBox(height: 12),
-              Text('No campaigns yet', style: textTheme.titleMedium),
+              Text('No call history yet', style: textTheme.titleMedium),
               const SizedBox(height: 4),
               Text(
-                'Start a campaign from your connected website and track live progress here.',
+                'Calls started from your connected website will appear here.',
                 textAlign: TextAlign.center,
                 style: textTheme.bodySmall,
               ),
@@ -1284,102 +1299,187 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       child: ListView.separated(
         padding: const EdgeInsets.all(16),
         itemCount: _campaigns.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 12),
+        separatorBuilder: (_, __) => const SizedBox(height: 10),
         itemBuilder: (context, idx) {
           final c = _campaigns[idx] as Map<String, dynamic>;
+          final rawName = c['name']?.toString().trim() ?? 'Call';
+          final displayName = rawName.startsWith('Call ') && rawName.length > 5
+              ? rawName.substring(5).trim()
+              : rawName;
+
           final total = (c['total_contacts'] as num?)?.toInt() ?? 0;
+          final answered = (c['answered_count'] as num?)?.toInt() ?? 0;
+          final noAnswer = (c['no_answer_count'] as num?)?.toInt() ?? 0;
+          final busy = (c['busy_count'] as num?)?.toInt() ?? 0;
+          final failed = (c['failed_count'] as num?)?.toInt() ?? 0;
+          final interrupted = (c['interrupted_count'] as num?)?.toInt() ?? 0;
           final pending = (c['pending_count'] as num?)?.toInt() ?? 0;
-          final done = (total - pending).clamp(0, total);
-          final progress = total > 0 ? done / total : 0.0;
           final status = c['status']?.toString() ?? 'draft';
           final stopReason = c['stop_reason']?.toString();
+          final ts = _formatTimestamp(c['started_at'] ?? c['created_at']);
 
-          final statusColor = status == 'running'
-              ? AppColors.success
-              : status == 'stopped'
-                  ? AppColors.warning
-                  : status == 'completed'
-                      ? scheme.primary
-                      : scheme.onSurfaceVariant;
+          final isSingle = total == 1;
+          String badgeLabel;
+          Color badgeColor;
+          IconData leadIcon;
+
+          if (status == 'running') {
+            badgeLabel = 'CALLING';
+            badgeColor = scheme.primary;
+            leadIcon = Icons.phone_in_talk_rounded;
+          } else if (isSingle) {
+            if (answered > 0) {
+              badgeLabel = 'ANSWERED';
+              badgeColor = AppColors.success;
+              leadIcon = Icons.call_made_rounded;
+            } else if (noAnswer > 0) {
+              badgeLabel = 'NO ANSWER';
+              badgeColor = AppColors.warning;
+              leadIcon = Icons.phone_missed_rounded;
+            } else if (busy > 0) {
+              badgeLabel = 'BUSY';
+              badgeColor = AppColors.warning;
+              leadIcon = Icons.phone_locked_rounded;
+            } else if (interrupted > 0 || status == 'stopped') {
+              badgeLabel = 'STOPPED';
+              badgeColor = AppColors.warning;
+              leadIcon = Icons.call_end_rounded;
+            } else if (failed > 0) {
+              badgeLabel = 'FAILED';
+              badgeColor = AppColors.danger;
+              leadIcon = Icons.error_outline_rounded;
+            } else {
+              badgeLabel = 'PENDING';
+              badgeColor = scheme.onSurfaceVariant;
+              leadIcon = Icons.schedule_rounded;
+            }
+          } else {
+            if (status == 'completed') {
+              badgeLabel = 'COMPLETED';
+              badgeColor = AppColors.success;
+              leadIcon = Icons.done_all_rounded;
+            } else if (status == 'stopped') {
+              badgeLabel = 'STOPPED';
+              badgeColor = AppColors.warning;
+              leadIcon = Icons.call_end_rounded;
+            } else {
+              badgeLabel = status.toUpperCase();
+              badgeColor = scheme.onSurfaceVariant;
+              leadIcon = Icons.list_alt_rounded;
+            }
+          }
+
+          final done = (total - pending).clamp(0, total);
+          final progress = total > 0 ? done / total : 0.0;
+          final missed = noAnswer + busy + failed;
+
+          final summaryText = isSingle
+              ? (ts.isNotEmpty ? ts : 'Single call')
+              : [
+                  if (ts.isNotEmpty) ts,
+                  '$total calls',
+                  '$answered answered',
+                  if (missed > 0) '$missed missed',
+                  if (interrupted > 0) '$interrupted stopped',
+                ].join('  •  ');
 
           return Card(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: badgeColor.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(leadIcon, size: 19, color: badgeColor),
+                      ),
+                      const SizedBox(width: 12),
                       Expanded(
-                        child: Text(
-                          c['name']?.toString() ?? 'Campaign',
-                          style: textTheme.titleMedium?.copyWith(fontSize: 15),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.titleMedium?.copyWith(fontSize: 14.5),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              summaryText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.bodySmall?.copyWith(fontSize: 12),
+                            ),
+                          ],
                         ),
                       ),
+                      const SizedBox(width: 8),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                         decoration: BoxDecoration(
-                          color: statusColor.withValues(alpha: 0.14),
+                          color: badgeColor.withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
-                          status.toUpperCase(),
+                          badgeLabel,
                           style: TextStyle(
-                            fontSize: 10.5,
+                            fontSize: 10,
                             fontWeight: FontWeight.w700,
                             letterSpacing: 0.4,
-                            color: statusColor,
+                            color: badgeColor,
                           ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 14,
-                    runSpacing: 4,
-                    children: [
-                      _MiniStat(label: 'Category', value: c['call_category']?.toString() ?? '-'),
-                      _MiniStat(label: 'Total', value: '$total'),
-                      _MiniStat(label: 'Answered', value: '${c['answered_count'] ?? 0}'),
-                      _MiniStat(label: 'Interrupted', value: '${c['interrupted_count'] ?? 0}'),
-                    ],
-                  ),
-                  if (stopReason != null && stopReason.isNotEmpty) ...[
+                  if (stopReason != null &&
+                      stopReason.isNotEmpty &&
+                      stopReason != 'completed') ...[
                     const SizedBox(height: 8),
                     Text(
-                      'Stop reason: ${stopReason.replaceAll('_', ' ')}',
+                      'Stopped: ${stopReason.replaceAll('_', ' ')}',
                       style: const TextStyle(
-                        fontSize: 12,
+                        fontSize: 11.5,
                         color: AppColors.warning,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                   ],
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(999),
-                          child: LinearProgressIndicator(
-                            value: progress,
-                            minHeight: 7,
-                            backgroundColor: scheme.surfaceContainerHighest,
-                            color: statusColor,
+                  if (!isSingle && total > 0) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: LinearProgressIndicator(
+                              value: progress,
+                              minHeight: 5,
+                              backgroundColor: scheme.surfaceContainerHighest,
+                              color: badgeColor,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        '${(progress * 100).round()}%',
-                        style: textTheme.bodySmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                        const SizedBox(width: 10),
+                        Text(
+                          '${(progress * 100).round()}%',
+                          style: textTheme.bodySmall?.copyWith(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1508,32 +1608,6 @@ class _OutcomeButton extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _MiniStat extends StatelessWidget {
-  final String label;
-  final String value;
-  const _MiniStat({required this.label, required this.value});
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text('$label: ', style: textTheme.bodySmall?.copyWith(fontSize: 12)),
-        Text(
-          value,
-          style: textTheme.bodySmall?.copyWith(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: Theme.of(context).colorScheme.onSurface,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-      ],
     );
   }
 }
