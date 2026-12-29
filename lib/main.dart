@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'package:wakelock_plus/wakelock_plus.dart';
+import 'ai_tab.dart';
 import 'api_client.dart';
 import 'calling.dart';
 import 'theme.dart';
@@ -362,6 +363,42 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
 
   final _notesCtrl = TextEditingController();
   bool _optOutChecked = false;
+  bool _aiSummarizing = false;
+  String? _aiSuggestedDisposition;
+  String? _aiNextAction;
+
+  Future<void> _summarizeWrapUpWithAi(ActiveCall call) async {
+    final notes = _notesCtrl.text.trim();
+    if (notes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Type a quick note first for AI to summarize.')),
+      );
+      return;
+    }
+    setState(() => _aiSummarizing = true);
+    try {
+      final res = await widget.api.aiSummarizeNote(
+        contactName: call.contactName,
+        callCategory: call.callCategory,
+        notes: notes,
+      );
+      if (!mounted) return;
+      final summary = res['summary']?.toString().trim();
+      setState(() {
+        if (summary != null && summary.isNotEmpty) {
+          _notesCtrl.text = summary;
+        }
+        _aiSuggestedDisposition = res['suggestedDisposition']?.toString();
+        _aiNextAction = res['nextAction']?.toString();
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _aiSummarizing = false);
+    }
+  }
 
   @override
   void initState() {
@@ -674,6 +711,8 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       _wrapUpCall = _autoAdvanceSim ? null : call;
       _notesCtrl.clear();
       _optOutChecked = false;
+      _aiSuggestedDisposition = null;
+      _aiNextAction = null;
       _banner = _autoAdvanceSim
           ? 'Saved: $outcome — dialing next number...'
           : 'Saved outcome: $outcome';
@@ -791,7 +830,15 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
           const SizedBox(width: 4),
         ],
       ),
-      body: _tabIndex == 0 ? _buildLiveTab() : _buildHistoryTab(),
+      body: _tabIndex == 0
+          ? _buildLiveTab()
+          : (_tabIndex == 1
+              ? _buildHistoryTab()
+              : AiAssistantTab(
+                  api: widget.api,
+                  companyLabel: widget.companyLabel,
+                  activeContactName: _activeCall?.contactName,
+                )),
       bottomNavigationBar: DecoratedBox(
         decoration: BoxDecoration(
           border: Border(top: BorderSide(color: scheme.outline, width: 1)),
@@ -807,6 +854,10 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
             NavigationDestination(
               icon: Icon(Icons.history_rounded),
               label: 'History',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.auto_awesome_rounded),
+              label: 'AI',
             ),
           ],
         ),
@@ -1206,12 +1257,44 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
             const SizedBox(height: 14),
             TextField(
               controller: _notesCtrl,
-              maxLines: 2,
+              maxLines: 3,
               decoration: const InputDecoration(
                 labelText: 'Call notes (optional)',
               ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _aiSummarizing ? null : () => _summarizeWrapUpWithAi(call),
+                icon: _aiSummarizing
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.auto_awesome_rounded, size: 17),
+                label: Text(_aiSummarizing ? 'Summarizing...' : 'AI Summarize & Suggest Tag'),
+              ),
+            ),
+            if (_aiNextAction != null && _aiNextAction!.isNotEmpty) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  'Next action: $_aiNextAction',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onPrimaryContainer,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 4),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
@@ -1229,6 +1312,13 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
               children: [
                 for (final d in dispositions)
                   ActionChip(
+                    avatar: _aiSuggestedDisposition == d
+                        ? Icon(Icons.auto_awesome_rounded,
+                            size: 14, color: Theme.of(context).colorScheme.primary)
+                        : null,
+                    side: _aiSuggestedDisposition == d
+                        ? BorderSide(color: Theme.of(context).colorScheme.primary, width: 1.4)
+                        : null,
                     label: Text(
                       d
                           .split('_')

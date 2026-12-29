@@ -118,4 +118,43 @@ class DialerApiClient {
       // Ignore logout errors while disconnecting locally.
     }
   }
+
+  Future<Map<String, dynamic>> aiStatus() => _request('GET', '/ai/status');
+
+  Future<Map<String, dynamic>> aiChat({
+    required String message,
+    List<Map<String, String>> history = const [],
+  }) =>
+      _request('POST', '/ai/chat', body: {
+        'message': message,
+        'history': history,
+      });
+
+  Future<Map<String, dynamic>> aiCallScript({
+    String? contactName,
+    String? callCategory,
+    String? goal,
+    String language = 'English',
+  }) =>
+      _request('POST', '/ai/call-script', body: {
+        if (contactName != null && contactName.isNotEmpty) 'contactName': contactName,
+        if (callCategory != null && callCategory.isNotEmpty) 'callCategory': callCategory,
+        if (goal != null && goal.isNotEmpty) 'goal': goal,
+        'language': language,
+      });
+
+  Future<Map<String, dynamic>> aiSummarizeNote({
+    String? contactName,
+    String? outcome,
+    required String notes,
+    String? callCategory,
+  }) =>
+      _request('POST', '/ai/summarize-note', body: {
+        if (contactName != null && contactName.isNotEmpty) 'contactName': contactName,
+        if (outcome != null && outcome.isNotEmpty) 'outcome': outcome,
+        'notes': notes,
+        if (callCategory != null && callCategory.isNotEmpty) 'callCategory': callCategory,
+      });
+
+  Future<Map<String, dynamic>> aiHistoryInsights() => _request('GET', '/ai/history-insights');
 }
