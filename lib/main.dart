@@ -339,6 +339,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
   Timer? _autoNextTimer;
   String? _simPermNote;
   String? _recordingsFolderName;
+  bool _recordingsCanDelete = false;
   bool _uploadingRecording = false;
   final Set<String> _uploadedRecordingKeys = <String>{};
   StreamSubscription<String>? _simStateSub;
@@ -467,6 +468,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       setState(() {
         _simReady = direct;
         _recordingsFolderName = savedFolder?['name'];
+        _recordingsCanDelete = savedFolder?['canDelete'] == 'true';
         _simPermNote = direct
             ? (hangupOk
                 ? 'Permissions & keep-alive active — auto-returns & dials next.'
@@ -489,7 +491,10 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       if (!mounted || picked == null) return;
       setState(() {
         _recordingsFolderName = picked['name'];
-        _banner = 'Auto-upload enabled for ${picked['name']}';
+        _recordingsCanDelete = picked['canDelete'] == 'true';
+        _banner = _recordingsCanDelete
+            ? 'Auto-upload & delete enabled for ${picked['name']}'
+            : 'Auto-upload enabled for ${picked['name']} (delete permission not granted)';
       });
     } catch (e) {
       if (!mounted) return;
@@ -548,11 +553,19 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       );
       if (!mounted) return;
       final verified = res['verified'] == true;
+      bool deletedLocal = false;
+      final docUri = found['docUri']?.toString();
+      if (verified && docUri != null && docUri.isNotEmpty) {
+        deletedLocal = await _simCall.deleteRecording(docUri);
+      }
+      if (!mounted) return;
       setState(() {
         _uploadingRecording = false;
         _banner = verified
-            ? 'Recording uploaded to S3 ✓'
-            : 'Recording uploaded (awaiting verification)';
+            ? (deletedLocal
+                ? 'Recording uploaded to S3 & removed from phone ✓'
+                : 'Recording uploaded to S3 ✓ (local copy kept)')
+            : 'Recording uploaded (awaiting verification; local copy kept)';
       });
     } catch (e) {
       if (!mounted) return;
@@ -1086,7 +1099,9 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
                             _uploadingRecording
                                 ? 'Uploading recording to S3...'
                                 : (_recordingsFolderName != null
-                                    ? 'Auto-upload ON · $_recordingsFolderName'
+                                    ? (_recordingsCanDelete
+                                        ? 'Auto-upload & delete ON · $_recordingsFolderName'
+                                        : 'Auto-upload ON (re-select to auto-delete) · $_recordingsFolderName')
                                     : 'Pick Phone recordings folder'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,

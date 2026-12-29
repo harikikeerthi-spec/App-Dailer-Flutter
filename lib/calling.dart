@@ -108,6 +108,7 @@ class SimCall implements CallMethod {
     return {
       'uri': res['uri'].toString(),
       'name': res['name']?.toString() ?? 'Recordings',
+      'canDelete': res['canDelete']?.toString() ?? 'false',
     };
   }
 
@@ -118,6 +119,7 @@ class SimCall implements CallMethod {
       return {
         'uri': res['uri'].toString(),
         'name': res['name']?.toString() ?? 'Recordings',
+        'canDelete': res['canDelete']?.toString() ?? 'false',
       };
     } catch (_) {
       return null;
@@ -134,6 +136,15 @@ class SimCall implements CallMethod {
       return res;
     } catch (_) {
       return null;
+    }
+  }
+
+  Future<bool> deleteRecording(String docUri) async {
+    try {
+      final res = await _channel.invokeMethod<bool>('deleteRecording', {'docUri': docUri});
+      return res == true;
+    } catch (_) {
+      return false;
     }
   }
 }

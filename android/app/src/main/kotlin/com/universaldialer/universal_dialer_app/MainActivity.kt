@@ -76,6 +76,14 @@ class MainActivity : FlutterActivity() {
                         val sinceMs = (call.argument<Number>("sinceEpochMs"))?.toLong() ?: 0L
                         findLatestRecording(sinceMs, result)
                     }
+                    "deleteRecording" -> {
+                        val docUri = call.argument<String>("docUri")
+                        if (docUri.isNullOrBlank()) {
+                            result.success(false)
+                        } else {
+                            deleteRecording(docUri, result)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -229,6 +237,7 @@ class MainActivity : FlutterActivity() {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
                 addFlags(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
                         Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                 )
             }
@@ -255,13 +264,22 @@ class MainActivity : FlutterActivity() {
             return
         }
 
+        var canDelete = false
         try {
             contentResolver.takePersistableUriPermission(
                 treeUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
+            canDelete = true
         } catch (_: SecurityException) {
-            // Some OEMs still grant temporary access even if persist throws.
+            try {
+                contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+                // Some OEMs still grant temporary access even if persist throws.
+            }
         }
 
         val displayName = friendlyFolderName(treeUri)
@@ -270,7 +288,13 @@ class MainActivity : FlutterActivity() {
             .putString(prefTreeName, displayName)
             .apply()
 
-        callback.success(mapOf("uri" to treeUri.toString(), "name" to displayName))
+        callback.success(
+            mapOf(
+                "uri" to treeUri.toString(),
+                "name" to displayName,
+                "canDelete" to canDelete.toString()
+            )
+        )
     }
 
     private fun friendlyFolderName(treeUri: Uri): String {
@@ -287,12 +311,15 @@ class MainActivity : FlutterActivity() {
         val prefs = getSharedPreferences(prefsName, Context.MODE_PRIVATE)
         val uriStr = prefs.getString(prefTreeUri, null) ?: return null
         val uri = Uri.parse(uriStr)
-        val hasAccess = contentResolver.persistedUriPermissions.any {
+        val perm = contentResolver.persistedUriPermissions.firstOrNull {
             it.uri == uri && it.isReadPermission
-        }
-        if (!hasAccess) return null
+        } ?: return null
         val name = prefs.getString(prefTreeName, null) ?: friendlyFolderName(uri)
-        return mapOf("uri" to uriStr, "name" to name)
+        return mapOf(
+            "uri" to uriStr,
+            "name" to name,
+            "canDelete" to perm.isWritePermission.toString()
+        )
     }
 
     private fun findLatestRecording(sinceEpochMs: Long, result: MethodChannel.Result) {
@@ -382,12 +409,36 @@ class MainActivity : FlutterActivity() {
                     "name" to resolvedName,
                     "mimeType" to bestMime,
                     "bytes" to bytes,
-                    "lastModifiedMs" to bestModified
+                    "lastModifiedMs" to bestModified,
+                    "docUri" to docUri.toString()
                 )
                 runOnUiThread { result.success(payload) }
             } catch (_: Exception) {
                 runOnUiThread { result.success(null) }
             }
+        }.start()
+    }
+
+    private fun deleteRecording(docUriStr: String, result: MethodChannel.Result) {
+        val folder = getSavedRecordingsFolder()
+        if (folder == null || folder["canDelete"] != "true") {
+            result.success(false)
+            return
+        }
+        val treeUri = Uri.parse(folder["uri"])
+        val docUri = Uri.parse(docUriStr)
+        if (docUri.scheme != "content" || docUri.authority != treeUri.authority) {
+            result.success(false)
+            return
+        }
+
+        Thread {
+            val deleted = try {
+                DocumentsContract.deleteDocument(contentResolver, docUri)
+            } catch (_: Exception) {
+                false
+            }
+            runOnUiThread { result.success(deleted) }
         }.start()
     }
 
