@@ -50,6 +50,7 @@ class SimCall implements CallMethod {
     return {
       'callPhone': res?['callPhone'] == true,
       'readPhoneState': res?['readPhoneState'] == true,
+      'readCallLog': res?['readCallLog'] == true,
       'answerPhoneCalls': res?['answerPhoneCalls'] == true,
     };
   }
@@ -59,6 +60,7 @@ class SimCall implements CallMethod {
     return {
       'callPhone': res?['callPhone'] == true,
       'readPhoneState': res?['readPhoneState'] == true,
+      'readCallLog': res?['readCallLog'] == true,
       'answerPhoneCalls': res?['answerPhoneCalls'] == true,
     };
   }
@@ -170,6 +172,20 @@ class SimCall implements CallMethod {
       return (res != null && res.isNotEmpty) ? res : '[]';
     } catch (_) {
       return '[]';
+    }
+  }
+
+  /// Queries Android CallLog for the outgoing call to [phone] started after [sinceEpochMs].
+  /// Returns `durationSeconds == 0` when unanswered/rejected/ringing-only, and `> 0` only when answered.
+  Future<Map<String, dynamic>?> getLatestCallResult(String phone, int sinceEpochMs) async {
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'getLatestCallResult',
+        {'phone': phone, 'sinceEpochMs': sinceEpochMs},
+      );
+      return res;
+    } catch (_) {
+      return null;
     }
   }
 }

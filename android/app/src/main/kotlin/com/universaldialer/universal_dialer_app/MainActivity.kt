@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.CallLog
 import android.provider.DocumentsContract
 import android.telecom.TelecomManager
 import android.telephony.PhoneStateListener
@@ -105,6 +106,11 @@ class MainActivity : FlutterActivity() {
                             .getString(prefPendingUploads, "[]") ?: "[]"
                         result.success(json)
                     }
+                    "getLatestCallResult" -> {
+                        val phone = call.argument<String>("phone") ?: ""
+                        val sinceMs = (call.argument<Number>("sinceEpochMs"))?.toLong() ?: 0L
+                        getLatestCallResult(phone, sinceMs, result)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -128,7 +134,8 @@ class MainActivity : FlutterActivity() {
     private fun requiredPermissions(): Array<String> {
         val list = mutableListOf(
             Manifest.permission.CALL_PHONE,
-            Manifest.permission.READ_PHONE_STATE
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.READ_CALL_LOG
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             list.add(Manifest.permission.ANSWER_PHONE_CALLS)
@@ -145,6 +152,7 @@ class MainActivity : FlutterActivity() {
     private fun permissionStatus(): Map<String, Boolean> = mapOf(
         "callPhone" to hasPerm(Manifest.permission.CALL_PHONE),
         "readPhoneState" to hasPerm(Manifest.permission.READ_PHONE_STATE),
+        "readCallLog" to hasPerm(Manifest.permission.READ_CALL_LOG),
         "answerPhoneCalls" to (
             Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
                 hasPerm(Manifest.permission.ANSWER_PHONE_CALLS)
@@ -488,6 +496,78 @@ class MainActivity : FlutterActivity() {
                 null
             }
             runOnUiThread { result.success(valid) }
+        }.start()
+    }
+
+    private fun last10Digits(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        val digits = raw.filter { it.isDigit() }
+        return if (digits.length > 10) digits.takeLast(10) else digits
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun getLatestCallResult(
+        targetPhone: String,
+        sinceEpochMs: Long,
+        result: MethodChannel.Result
+    ) {
+        if (!hasPerm(Manifest.permission.READ_CALL_LOG)) {
+            result.success(mapOf("found" to false, "reason" to "permission_denied"))
+            return
+        }
+        val targetTail = last10Digits(targetPhone)
+
+        Thread {
+            try {
+                val projection = arrayOf(
+                    CallLog.Calls.NUMBER,
+                    CallLog.Calls.TYPE,
+                    CallLog.Calls.DATE,
+                    CallLog.Calls.DURATION
+                )
+                val selection = "${CallLog.Calls.DATE} >= ?"
+                val selectionArgs = arrayOf((sinceEpochMs - 5000L).toString())
+                val sortOrder = "${CallLog.Calls.DATE} DESC"
+
+                var match: Map<String, Any>? = null
+                contentResolver.query(
+                    CallLog.Calls.CONTENT_URI,
+                    projection,
+                    selection,
+                    selectionArgs,
+                    sortOrder
+                )?.use { cursor ->
+                    val numIdx = cursor.getColumnIndex(CallLog.Calls.NUMBER)
+                    val typeIdx = cursor.getColumnIndex(CallLog.Calls.TYPE)
+                    val dateIdx = cursor.getColumnIndex(CallLog.Calls.DATE)
+                    val durIdx = cursor.getColumnIndex(CallLog.Calls.DURATION)
+
+                    while (cursor.moveToNext()) {
+                        val type = if (typeIdx >= 0) cursor.getInt(typeIdx) else 0
+                        if (type != CallLog.Calls.OUTGOING_TYPE) continue
+                        val num = if (numIdx >= 0) cursor.getString(numIdx) else null
+                        if (targetTail.isNotEmpty() && last10Digits(num) != targetTail) continue
+
+                        val dateMs = if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L
+                        val durationSec = if (durIdx >= 0) cursor.getLong(durIdx) else 0L
+                        match = mapOf(
+                            "found" to true,
+                            "durationSeconds" to durationSec,
+                            "type" to type,
+                            "dateMs" to dateMs
+                        )
+                        break
+                    }
+                }
+
+                runOnUiThread {
+                    result.success(match ?: mapOf("found" to false, "reason" to "not_found"))
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    result.success(mapOf("found" to false, "reason" to (e.message ?: "error")))
+                }
+            }
         }.start()
     }
 

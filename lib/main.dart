@@ -336,7 +336,10 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
   bool _simSawOffhook = false;
   bool _simCallEnded = false;
   bool _simReady = false;
+  bool _hasCallLogPerm = false;
   int _autoNextSeconds = 0;
+  String? _detectedOutcome;
+  int? _detectedDurationSeconds;
   Timer? _autoNextTimer;
   String? _simPermNote;
   String? _recordingsFolderName;
@@ -406,10 +409,18 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
     }
   }
 
-  void _startAutoNextCountdown() {
+  void _startAutoNextCountdown({String? detectedOutcome, int? durationSeconds}) {
     _autoNextTimer?.cancel();
     if (!_autoAdvanceSim || _activeCall == null) return;
-    setState(() => _autoNextSeconds = 4);
+    if (detectedOutcome == null) {
+      // Never blindly mark a call as "answered" without CallLog confirmation.
+      return;
+    }
+    setState(() {
+      _detectedOutcome = detectedOutcome;
+      _detectedDurationSeconds = durationSeconds;
+      _autoNextSeconds = 4;
+    });
     _autoNextTimer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted || _activeCall == null) {
         t.cancel();
@@ -418,11 +429,67 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       if (_autoNextSeconds <= 1) {
         t.cancel();
         _autoNextTimer = null;
-        _reportMockOutcome('answered');
+        _reportMockOutcome(
+          _detectedOutcome ?? 'no_answer',
+          durationSeconds: _detectedDurationSeconds,
+        );
       } else {
         setState(() => _autoNextSeconds--);
       }
     });
+  }
+
+  Future<void> _handleSimCallEnded(ActiveCall endedCall) async {
+    String? detectedOutcome;
+    int? talkSeconds;
+
+    // Android CallLog stores exact talk duration: 0s = unanswered/ringing/rejected, >0s = truly answered.
+    if (_hasCallLogPerm) {
+      for (final delayMs in const [700, 900, 1200, 1500]) {
+        await Future<void>.delayed(Duration(milliseconds: delayMs));
+        if (!mounted) return;
+        final log = await _simCall.getLatestCallResult(
+          endedCall.phone,
+          endedCall.startedAt.millisecondsSinceEpoch,
+        );
+        if (log != null && log['found'] == true) {
+          talkSeconds = (log['durationSeconds'] as num?)?.toInt() ?? 0;
+          detectedOutcome = talkSeconds > 0 ? 'answered' : 'no_answer';
+          break;
+        }
+      }
+    }
+
+    if (!mounted) return;
+    if (_activeCall?.attemptId != endedCall.attemptId) return;
+
+    if (detectedOutcome == null) {
+      setState(() {
+        _detectedOutcome = null;
+        _detectedDurationSeconds = null;
+        _banner = _hasCallLogPerm
+            ? 'SIM call ended — confirm Answered or Not Answered'
+            : 'Allow Call Log permission for auto-detection — confirm outcome';
+      });
+      return;
+    }
+
+    final label = detectedOutcome == 'answered'
+        ? 'Answered (${talkSeconds ?? 0}s)'
+        : 'Not Answered';
+    setState(() {
+      _banner = _autoAdvanceSim
+          ? 'Detected: $label — dialing next in 4s...'
+          : 'Detected: $label — confirm outcome';
+    });
+
+    if (detectedOutcome == 'answered') {
+      unawaited(_tryAutoUploadRecording(endedCall));
+    }
+    _startAutoNextCountdown(
+      detectedOutcome: detectedOutcome,
+      durationSeconds: talkSeconds,
+    );
   }
 
   @override
@@ -462,26 +529,29 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
           setState(() {
             _simSawOffhook = false;
             _simCallEnded = true;
-            _banner = _autoAdvanceSim
-                ? 'SIM call ended — dialing next automatically...'
-                : 'SIM call ended — confirm outcome to dial next';
+            _detectedOutcome = null;
+            _detectedDurationSeconds = null;
+            _banner = 'SIM call ended — checking real answer status...';
           });
-          unawaited(_tryAutoUploadRecording(endedCall));
-          _startAutoNextCountdown();
+          unawaited(_handleSimCallEnded(endedCall));
         }
       }, onError: (_) {});
 
       final direct = perms['callPhone'] == true;
       final hangupOk = perms['answerPhoneCalls'] == true;
+      final callLogOk = perms['readCallLog'] == true;
       if (!mounted) return;
       setState(() {
         _simReady = direct;
+        _hasCallLogPerm = callLogOk;
         _recordingsFolderName = savedFolder?['name'];
         _recordingsCanDelete = savedFolder?['canDelete'] == 'true';
         _simPermNote = direct
-            ? (hangupOk
-                ? 'Permissions & keep-alive active — auto-returns & dials next.'
-                : 'Direct call active (hangup permission denied — end calls manually).')
+            ? (hangupOk && callLogOk
+                ? 'Permissions & Call Log check active — detects real Answered vs Not Answered.'
+                : (!callLogOk
+                    ? 'Call Log permission missing — tap Allow to detect real Answered vs Not Answered.'
+                    : 'Direct call active (hangup permission denied — end calls manually).'))
             : 'Call permission needed — tap Allow to dial directly from SIM.';
       });
       if (_pendingUploads.isNotEmpty) {
@@ -852,6 +922,8 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
         _elapsedSeconds = 0;
         _simSawOffhook = false;
         _simCallEnded = false;
+        _detectedOutcome = null;
+        _detectedDurationSeconds = null;
         _banner = mode == 'direct' ? 'Placing real SIM call...' : 'Opened dialer — tap Call on screen';
       });
     });
@@ -910,24 +982,31 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
     }
   }
 
-  void _reportMockOutcome(String outcome) {
+  void _reportMockOutcome(String outcome, {int? durationSeconds}) {
     _cancelAutoNext();
     final call = _activeCall;
     if (call == null) return;
     _callClock?.cancel();
+    final resolvedDuration = durationSeconds ?? (outcome == 'answered' ? _detectedDurationSeconds : 0);
     _socket?.emit('call_ended', {
       'attemptId': call.attemptId,
       'contactId': call.contactId,
       'outcome': outcome,
+      if (resolvedDuration != null) 'durationSeconds': resolvedDuration,
     });
+    final label = outcome == 'answered'
+        ? 'Answered${resolvedDuration != null ? ' (${resolvedDuration}s)' : ''}'
+        : outcome.replaceAll('_', ' ');
     setState(() {
       _activeCall = null;
+      _detectedOutcome = null;
+      _detectedDurationSeconds = null;
       _wrapUpCall = _autoAdvanceSim ? null : call;
       _notesCtrl.clear();
       _optOutChecked = false;
       _banner = _autoAdvanceSim
-          ? 'Saved: $outcome — dialing next number...'
-          : 'Saved outcome: $outcome';
+          ? 'Saved: $label — dialing next number...'
+          : 'Saved outcome: $label';
     });
     _loadCampaigns();
   }
@@ -1160,7 +1239,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
                         style: textTheme.titleMedium?.copyWith(fontSize: 14),
                       ),
                     ),
-                    if (!_simReady)
+                    if (!_simReady || !_hasCallLogPerm)
                       TextButton(
                         onPressed: _initSimMode,
                         child: const Text('Allow'),
@@ -1413,7 +1492,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
             const SizedBox(height: 18),
             Text(
               _autoNextSeconds > 0
-                  ? 'Dialing next in ${_autoNextSeconds}s — tap to override outcome'
+                  ? '${_detectedOutcome == 'answered' ? 'Answered' : 'Not Answered'} · next in ${_autoNextSeconds}s — tap to override'
                   : (_simCallEnded
                       ? 'SIM call finished — confirm outcome to dial next'
                       : 'Confirm outcome after the SIM call ends'),
