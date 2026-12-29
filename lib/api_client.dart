@@ -111,6 +111,39 @@ class DialerApiClient {
         'addToOptOut': addToOptOut,
       });
 
+  Future<Map<String, dynamic>> uploadRecordingFile({
+    required String campaignId,
+    required String attemptId,
+    required String filename,
+    required String mimeType,
+    required List<int> bytes,
+  }) async {
+    final uri = Uri.parse('$baseUrl/campaigns/$campaignId/attempts/$attemptId/recording-upload');
+    final res = await http.post(
+      uri,
+      headers: {
+        'Content-Type': mimeType.isNotEmpty ? mimeType : 'application/octet-stream',
+        'X-Recording-Filename': filename,
+        if (accessToken != null && accessToken!.isNotEmpty)
+          'Authorization': 'Bearer $accessToken',
+      },
+      body: bytes,
+    );
+
+    final decoded = res.body.isNotEmpty
+        ? jsonDecode(res.body) as Map<String, dynamic>
+        : <String, dynamic>{};
+
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      final msg = decoded['message'];
+      throw ApiException(
+        msg is List ? msg.join(', ') : (msg?.toString() ?? 'Recording upload failed (${res.statusCode})'),
+        res.statusCode,
+      );
+    }
+    return decoded;
+  }
+
   Future<void> logout() async {
     try {
       await _request('POST', '/auth/logout');

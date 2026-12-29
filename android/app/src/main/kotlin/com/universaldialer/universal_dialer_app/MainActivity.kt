@@ -2,11 +2,13 @@ package com.universaldialer.universal_dialer_app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.telecom.TelecomManager
 import android.telephony.PhoneStateListener
 import android.telephony.TelephonyCallback
@@ -22,8 +24,18 @@ class MainActivity : FlutterActivity() {
     private val methodChannelName = "com.universaldialer/sim"
     private val eventChannelName = "com.universaldialer/sim_events"
     private val permRequestCode = 4091
+    private val folderRequestCode = 4092
+    private val prefsName = "dialer_prefs"
+    private val prefTreeUri = "recordings_tree_uri"
+    private val prefTreeName = "recordings_tree_name"
+    private val maxRecordingBytes = 30L * 1024L * 1024L
+    private val supportedAudioExtensions = setOf(
+        "mp3", "m4a", "wav", "aac", "ogg", "opus",
+        "amr", "flac", "webm", "3gp", "3gpp", "mp4", "wma", "caf"
+    )
 
     private var pendingPermissionResult: MethodChannel.Result? = null
+    private var pendingFolderResult: MethodChannel.Result? = null
     private var eventSink: EventChannel.EventSink? = null
     private var telephonyCallback: Any? = null
     @Suppress("DEPRECATION")
@@ -57,6 +69,12 @@ class MainActivity : FlutterActivity() {
                     "bringToFront" -> {
                         bringAppToFront()
                         result.success(true)
+                    }
+                    "pickRecordingsFolder" -> pickRecordingsFolder(result)
+                    "getSavedRecordingsFolder" -> result.success(getSavedRecordingsFolder())
+                    "findLatestRecording" -> {
+                        val sinceMs = (call.argument<Number>("sinceEpochMs"))?.toLong() ?: 0L
+                        findLatestRecording(sinceMs, result)
                     }
                     else -> result.notImplemented()
                 }
@@ -200,6 +218,177 @@ class MainActivity : FlutterActivity() {
             }
             startActivity(intent)
         } catch (_: Exception) {}
+    }
+
+    private fun pickRecordingsFolder(result: MethodChannel.Result) {
+        if (pendingFolderResult != null) {
+            result.error("BUSY", "Folder picker already open", null)
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                )
+            }
+            pendingFolderResult = result
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, folderRequestCode)
+        } catch (e: Exception) {
+            pendingFolderResult = null
+            result.error("PICKER_ERROR", e.message ?: "Could not open folder picker", null)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != folderRequestCode) return
+        val callback = pendingFolderResult
+        pendingFolderResult = null
+        if (callback == null) return
+
+        val treeUri = if (resultCode == Activity.RESULT_OK) data?.data else null
+        if (treeUri == null) {
+            callback.success(null)
+            return
+        }
+
+        try {
+            contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: SecurityException) {
+            // Some OEMs still grant temporary access even if persist throws.
+        }
+
+        val displayName = friendlyFolderName(treeUri)
+        getSharedPreferences(prefsName, Context.MODE_PRIVATE).edit()
+            .putString(prefTreeUri, treeUri.toString())
+            .putString(prefTreeName, displayName)
+            .apply()
+
+        callback.success(mapOf("uri" to treeUri.toString(), "name" to displayName))
+    }
+
+    private fun friendlyFolderName(treeUri: Uri): String {
+        return try {
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val cleaned = docId.substringAfter(':', docId).trim('/')
+            if (cleaned.isNotBlank()) cleaned else docId
+        } catch (_: Exception) {
+            treeUri.lastPathSegment ?: "Recordings"
+        }
+    }
+
+    private fun getSavedRecordingsFolder(): Map<String, String>? {
+        val prefs = getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+        val uriStr = prefs.getString(prefTreeUri, null) ?: return null
+        val uri = Uri.parse(uriStr)
+        val hasAccess = contentResolver.persistedUriPermissions.any {
+            it.uri == uri && it.isReadPermission
+        }
+        if (!hasAccess) return null
+        val name = prefs.getString(prefTreeName, null) ?: friendlyFolderName(uri)
+        return mapOf("uri" to uriStr, "name" to name)
+    }
+
+    private fun findLatestRecording(sinceEpochMs: Long, result: MethodChannel.Result) {
+        val folder = getSavedRecordingsFolder()
+        if (folder == null) {
+            result.success(null)
+            return
+        }
+        val treeUri = Uri.parse(folder["uri"])
+
+        Thread {
+            try {
+                val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+                val projection = arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                    DocumentsContract.Document.COLUMN_SIZE
+                )
+
+                var bestDocId: String? = null
+                var bestName: String? = null
+                var bestMime = "application/octet-stream"
+                var bestModified = 0L
+
+                contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                    val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+
+                    while (cursor.moveToNext()) {
+                        val docId = if (idIdx >= 0) cursor.getString(idIdx) else null
+                        val name = if (nameIdx >= 0) cursor.getString(nameIdx) else null
+                        val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx) else null
+                        val modified = if (modIdx >= 0) cursor.getLong(modIdx) else 0L
+                        val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
+
+                        if (docId.isNullOrBlank() || name.isNullOrBlank()) continue
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
+                        if (size <= 0L || size > maxRecordingBytes) continue
+                        if (modified < sinceEpochMs) continue
+
+                        val ext = name.substringAfterLast('.', "").lowercase()
+                        val isAudioMime = mime != null && mime.startsWith("audio/", ignoreCase = true)
+                        if (!isAudioMime && ext !in supportedAudioExtensions) continue
+
+                        if (modified >= bestModified) {
+                            bestDocId = docId
+                            bestName = name
+                            bestMime = when {
+                                !mime.isNullOrBlank() && mime != "application/octet-stream" -> mime
+                                ext == "mp3" -> "audio/mpeg"
+                                ext == "m4a" -> "audio/mp4"
+                                ext == "wav" -> "audio/wav"
+                                ext == "aac" -> "audio/aac"
+                                ext == "ogg" || ext == "opus" -> "audio/ogg"
+                                ext == "amr" -> "audio/amr"
+                                ext == "flac" -> "audio/flac"
+                                ext == "webm" -> "audio/webm"
+                                ext == "3gp" || ext == "3gpp" -> "audio/3gpp"
+                                else -> "application/octet-stream"
+                            }
+                            bestModified = modified
+                        }
+                    }
+                }
+
+                val resolvedDocId = bestDocId
+                val resolvedName = bestName
+                if (resolvedDocId == null || resolvedName == null) {
+                    runOnUiThread { result.success(null) }
+                    return@Thread
+                }
+
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, resolvedDocId)
+                val bytes = contentResolver.openInputStream(docUri)?.use { it.readBytes() }
+                if (bytes == null || bytes.isEmpty() || bytes.size.toLong() > maxRecordingBytes) {
+                    runOnUiThread { result.success(null) }
+                    return@Thread
+                }
+
+                val payload = mapOf<String, Any>(
+                    "name" to resolvedName,
+                    "mimeType" to bestMime,
+                    "bytes" to bytes,
+                    "lastModifiedMs" to bestModified
+                )
+                runOnUiThread { result.success(payload) }
+            } catch (_: Exception) {
+                runOnUiThread { result.success(null) }
+            }
+        }.start()
     }
 
     private fun emitState(state: Int) {

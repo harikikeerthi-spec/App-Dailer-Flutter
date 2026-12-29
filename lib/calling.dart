@@ -101,4 +101,39 @@ class SimCall implements CallMethod {
       await _channel.invokeMethod('bringToFront');
     } catch (_) {}
   }
+
+  Future<Map<String, String>?> pickRecordingsFolder() async {
+    final res = await _channel.invokeMapMethod<String, dynamic>('pickRecordingsFolder');
+    if (res == null || res['uri'] == null) return null;
+    return {
+      'uri': res['uri'].toString(),
+      'name': res['name']?.toString() ?? 'Recordings',
+    };
+  }
+
+  Future<Map<String, String>?> getSavedRecordingsFolder() async {
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>('getSavedRecordingsFolder');
+      if (res == null || res['uri'] == null) return null;
+      return {
+        'uri': res['uri'].toString(),
+        'name': res['name']?.toString() ?? 'Recordings',
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>?> findLatestRecording(int sinceEpochMs) async {
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'findLatestRecording',
+        {'sinceEpochMs': sinceEpochMs},
+      );
+      if (res == null || res['bytes'] == null || res['name'] == null) return null;
+      return res;
+    } catch (_) {
+      return null;
+    }
+  }
 }

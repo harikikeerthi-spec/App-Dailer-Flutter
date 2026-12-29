@@ -338,6 +338,9 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
   int _autoNextSeconds = 0;
   Timer? _autoNextTimer;
   String? _simPermNote;
+  String? _recordingsFolderName;
+  bool _uploadingRecording = false;
+  final Set<String> _uploadedRecordingKeys = <String>{};
   StreamSubscription<String>? _simStateSub;
 
   CallMethod get _calls => _simCall;
@@ -432,6 +435,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
     try {
       final perms = await _simCall.requestPermissions();
       await _simCall.setKeepAlive(true);
+      final savedFolder = await _simCall.getSavedRecordingsFolder();
       _simStateSub?.cancel();
       _simStateSub = _simCall.callStates.listen((state) {
         if (!mounted || _activeCall == null) return;
@@ -444,6 +448,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
           });
         } else if (state == 'idle' && _simSawOffhook) {
           _callClock?.cancel();
+          final endedCall = _activeCall!;
           setState(() {
             _simSawOffhook = false;
             _simCallEnded = true;
@@ -451,6 +456,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
                 ? 'SIM call ended — dialing next automatically...'
                 : 'SIM call ended — confirm outcome to dial next';
           });
+          unawaited(_tryAutoUploadRecording(endedCall));
           _startAutoNextCountdown();
         }
       }, onError: (_) {});
@@ -460,6 +466,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         _simReady = direct;
+        _recordingsFolderName = savedFolder?['name'];
         _simPermNote = direct
             ? (hangupOk
                 ? 'Permissions & keep-alive active — auto-returns & dials next.'
@@ -473,6 +480,86 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
           _simPermNote = 'Phone permissions not granted yet.';
         });
       }
+    }
+  }
+
+  Future<void> _pickRecordingsFolder() async {
+    try {
+      final picked = await _simCall.pickRecordingsFolder();
+      if (!mounted || picked == null) return;
+      setState(() {
+        _recordingsFolderName = picked['name'];
+        _banner = 'Auto-upload enabled for ${picked['name']}';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not select folder: $e')),
+      );
+    }
+  }
+
+  Future<void> _tryAutoUploadRecording(ActiveCall call) async {
+    if (_recordingsFolderName == null || _recordingsFolderName!.isEmpty) return;
+    if (call.campaignId.isEmpty || call.attemptId.isEmpty) return;
+
+    final sinceMs = call.startedAt.millisecondsSinceEpoch - 5000;
+    Map<String, dynamic>? found;
+
+    // Wait briefly for the Phone app to finish flushing the recording file to disk.
+    for (final waitSeconds in const [2, 3]) {
+      await Future<void>.delayed(Duration(seconds: waitSeconds));
+      if (!mounted) return;
+      final candidate = await _simCall.findLatestRecording(sinceMs);
+      if (candidate != null) {
+        final key = '${candidate['name']}:${candidate['lastModifiedMs']}';
+        if (!_uploadedRecordingKeys.contains(key)) {
+          found = candidate;
+          _uploadedRecordingKeys.add(key);
+          break;
+        }
+      }
+    }
+
+    if (found == null) {
+      if (mounted) {
+        setState(() => _banner = 'No new call recording found in $_recordingsFolderName');
+      }
+      return;
+    }
+
+    final rawBytes = found['bytes'];
+    final bytes = rawBytes is List<int> ? rawBytes : null;
+    if (bytes == null || bytes.isEmpty) return;
+
+    if (mounted) {
+      setState(() {
+        _uploadingRecording = true;
+        _banner = 'Uploading call recording to S3...';
+      });
+    }
+    try {
+      final res = await widget.api.uploadRecordingFile(
+        campaignId: call.campaignId,
+        attemptId: call.attemptId,
+        filename: found['name'].toString(),
+        mimeType: found['mimeType']?.toString() ?? 'application/octet-stream',
+        bytes: bytes,
+      );
+      if (!mounted) return;
+      final verified = res['verified'] == true;
+      setState(() {
+        _uploadingRecording = false;
+        _banner = verified
+            ? 'Recording uploaded to S3 ✓'
+            : 'Recording uploaded (awaiting verification)';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _uploadingRecording = false;
+        _banner = 'Recording upload failed: $e';
+      });
     }
   }
 
@@ -970,6 +1057,54 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
                     if (!v) _cancelAutoNext();
                     setState(() => _autoAdvanceSim = v);
                   },
+                ),
+                const Divider(),
+                Row(
+                  children: [
+                    Icon(
+                      _recordingsFolderName != null
+                          ? Icons.cloud_done_outlined
+                          : Icons.folder_outlined,
+                      size: 18,
+                      color: _recordingsFolderName != null
+                          ? AppColors.success
+                          : scheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Call Recordings',
+                            style: textTheme.bodyMedium?.copyWith(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            _uploadingRecording
+                                ? 'Uploading recording to S3...'
+                                : (_recordingsFolderName != null
+                                    ? 'Auto-upload ON · $_recordingsFolderName'
+                                    : 'Pick Phone recordings folder'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodySmall?.copyWith(
+                              fontSize: 11.5,
+                              color: _recordingsFolderName != null
+                                  ? AppColors.success
+                                  : scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _uploadingRecording ? null : _pickRecordingsFolder,
+                      child: Text(_recordingsFolderName != null ? 'Change' : 'Select Folder'),
+                    ),
+                  ],
                 ),
               ],
             ),
