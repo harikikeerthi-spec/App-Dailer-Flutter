@@ -345,10 +345,13 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
   String? _recordingsFolderName;
   bool _recordingsCanDelete = false;
   bool _uploadingRecording = false;
+  String? _lastRecordingStatus;
+  bool _lastRecordingOk = false;
   bool _drainingUploads = false;
   Timer? _uploadRetryTimer;
   List<Map<String, dynamic>> _pendingUploads = [];
   final Set<String> _uploadedRecordingKeys = <String>{};
+  final Set<String> _recordingScannedAttempts = <String>{};
   StreamSubscription<String>? _simStateSub;
 
   CallMethod get _calls => _simCall;
@@ -645,14 +648,30 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
   }
 
   Future<void> _tryAutoUploadRecording(ActiveCall call) async {
-    if (_recordingsFolderName == null || _recordingsFolderName!.isEmpty) return;
+    if (_recordingsFolderName == null || _recordingsFolderName!.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _lastRecordingOk = false;
+          _lastRecordingStatus = 'Not checked — tap Select Folder first';
+        });
+      }
+      return;
+    }
     if (call.campaignId.isEmpty || call.attemptId.isEmpty) return;
+    if (!_recordingScannedAttempts.add(call.attemptId)) return;
+
+    if (mounted) {
+      setState(() {
+        _lastRecordingOk = false;
+        _lastRecordingStatus = 'Checking $_recordingsFolderName for recording...';
+      });
+    }
 
     final sinceMs = call.startedAt.millisecondsSinceEpoch - 5000;
     Map<String, dynamic>? found;
 
     // Wait briefly for the Phone app to finish flushing the recording file to disk.
-    for (final waitSeconds in const [2, 3]) {
+    for (final waitSeconds in const [2, 3, 4]) {
       await Future<void>.delayed(Duration(seconds: waitSeconds));
       if (!mounted) return;
       final candidate = await _simCall.findLatestRecording(sinceMs);
@@ -668,7 +687,12 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
 
     if (found == null) {
       if (mounted) {
-        setState(() => _banner = 'No new call recording found in $_recordingsFolderName');
+        setState(() {
+          _lastRecordingOk = false;
+          _lastRecordingStatus =
+              'No recording found in $_recordingsFolderName — check Phone app recording folder';
+          _banner = 'No new call recording found in $_recordingsFolderName';
+        });
       }
       return;
     }
@@ -734,6 +758,8 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
         if (mounted) {
           setState(() {
             _uploadingRecording = true;
+            _lastRecordingOk = false;
+            _lastRecordingStatus = 'Uploading $filename to S3...';
             _banner = 'Uploading call recording to S3...';
           });
         }
@@ -754,6 +780,10 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
             if (mounted) {
               setState(() {
                 _uploadingRecording = false;
+                _lastRecordingOk = true;
+                _lastRecordingStatus = deletedLocal
+                    ? 'Recorded → S3 ✓ (deleted from phone)'
+                    : 'Recorded → S3 ✓ (kept on phone)';
                 _banner = deletedLocal
                     ? 'Recording uploaded to S3 & removed from phone ✓'
                     : 'Recording uploaded to S3 ✓ (local copy kept)';
@@ -769,6 +799,8 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
             if (mounted) {
               setState(() {
                 _uploadingRecording = false;
+                _lastRecordingOk = false;
+                _lastRecordingStatus = 'Awaiting S3 verify — retrying in ${delaySec}s';
                 _banner = 'Recording awaiting verification — retrying in ${delaySec}s';
               });
             }
@@ -783,6 +815,8 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
           if (mounted) {
             setState(() {
               _uploadingRecording = false;
+              _lastRecordingOk = false;
+              _lastRecordingStatus = 'Upload failed — retrying in ${delaySec}s';
               _banner = 'Upload failed — retrying automatically in ${delaySec}s';
             });
           }
@@ -994,6 +1028,9 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       'outcome': outcome,
       if (resolvedDuration != null) 'durationSeconds': resolvedDuration,
     });
+    if (outcome == 'answered') {
+      unawaited(_tryAutoUploadRecording(call));
+    }
     final label = outcome == 'answered'
         ? 'Answered${resolvedDuration != null ? ' (${resolvedDuration}s)' : ''}'
         : outcome.replaceAll('_', ' ');
@@ -1355,6 +1392,37 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
                     ),
                   ],
                 ),
+                if (_lastRecordingStatus != null) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: (_lastRecordingOk ? AppColors.success : AppColors.warning)
+                          .withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _lastRecordingOk ? Icons.verified_rounded : Icons.mic_none_rounded,
+                          size: 15,
+                          color: _lastRecordingOk ? AppColors.success : AppColors.warning,
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            _lastRecordingStatus!,
+                            style: textTheme.bodySmall?.copyWith(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: _lastRecordingOk ? AppColors.success : AppColors.warning,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

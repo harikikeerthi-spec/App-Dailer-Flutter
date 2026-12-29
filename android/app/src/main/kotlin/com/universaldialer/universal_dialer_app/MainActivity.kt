@@ -362,7 +362,6 @@ class MainActivity : FlutterActivity() {
         Thread {
             try {
                 val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
-                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
                 val projection = arrayOf(
                     DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                     DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -376,49 +375,58 @@ class MainActivity : FlutterActivity() {
                 var bestMime = "application/octet-stream"
                 var bestModified = 0L
 
-                contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-                    val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                    val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                    val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                    val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
-                    val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                fun scanFolder(parentDocId: String, depth: Int) {
+                    if (depth > 2) return
+                    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+                    contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                        val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                        val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                        val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                        val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                        val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
 
-                    while (cursor.moveToNext()) {
-                        val docId = if (idIdx >= 0) cursor.getString(idIdx) else null
-                        val name = if (nameIdx >= 0) cursor.getString(nameIdx) else null
-                        val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx) else null
-                        val modified = if (modIdx >= 0) cursor.getLong(modIdx) else 0L
-                        val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
+                        while (cursor.moveToNext()) {
+                            val docId = if (idIdx >= 0) cursor.getString(idIdx) else null
+                            val name = if (nameIdx >= 0) cursor.getString(nameIdx) else null
+                            val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx) else null
+                            val modified = if (modIdx >= 0) cursor.getLong(modIdx) else 0L
+                            val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
 
-                        if (docId.isNullOrBlank() || name.isNullOrBlank()) continue
-                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
-                        if (size <= 0L || size > maxRecordingBytes) continue
-                        if (modified < sinceEpochMs) continue
-
-                        val ext = name.substringAfterLast('.', "").lowercase()
-                        val isAudioMime = mime != null && mime.startsWith("audio/", ignoreCase = true)
-                        if (!isAudioMime && ext !in supportedAudioExtensions) continue
-
-                        if (modified >= bestModified) {
-                            bestDocId = docId
-                            bestName = name
-                            bestMime = when {
-                                !mime.isNullOrBlank() && mime != "application/octet-stream" -> mime
-                                ext == "mp3" -> "audio/mpeg"
-                                ext == "m4a" -> "audio/mp4"
-                                ext == "wav" -> "audio/wav"
-                                ext == "aac" -> "audio/aac"
-                                ext == "ogg" || ext == "opus" -> "audio/ogg"
-                                ext == "amr" -> "audio/amr"
-                                ext == "flac" -> "audio/flac"
-                                ext == "webm" -> "audio/webm"
-                                ext == "3gp" || ext == "3gpp" -> "audio/3gpp"
-                                else -> "application/octet-stream"
+                            if (docId.isNullOrBlank() || name.isNullOrBlank()) continue
+                            if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                                scanFolder(docId, depth + 1)
+                                continue
                             }
-                            bestModified = modified
+                            if (size <= 0L || size > maxRecordingBytes) continue
+                            if (modified < sinceEpochMs) continue
+
+                            val ext = name.substringAfterLast('.', "").lowercase()
+                            val isAudioMime = mime != null && mime.startsWith("audio/", ignoreCase = true)
+                            if (!isAudioMime && ext !in supportedAudioExtensions) continue
+
+                            if (modified >= bestModified) {
+                                bestDocId = docId
+                                bestName = name
+                                bestMime = when {
+                                    !mime.isNullOrBlank() && mime != "application/octet-stream" -> mime
+                                    ext == "mp3" -> "audio/mpeg"
+                                    ext == "m4a" -> "audio/mp4"
+                                    ext == "wav" -> "audio/wav"
+                                    ext == "aac" -> "audio/aac"
+                                    ext == "ogg" || ext == "opus" -> "audio/ogg"
+                                    ext == "amr" -> "audio/amr"
+                                    ext == "flac" -> "audio/flac"
+                                    ext == "webm" -> "audio/webm"
+                                    ext == "3gp" || ext == "3gpp" -> "audio/3gpp"
+                                    else -> "application/octet-stream"
+                                }
+                                bestModified = modified
+                            }
                         }
                     }
                 }
+
+                scanFolder(treeDocId, 0)
 
                 val resolvedDocId = bestDocId
                 val resolvedName = bestName
