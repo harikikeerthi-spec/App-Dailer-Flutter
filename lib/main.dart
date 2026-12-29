@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -341,6 +342,9 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
   String? _recordingsFolderName;
   bool _recordingsCanDelete = false;
   bool _uploadingRecording = false;
+  bool _drainingUploads = false;
+  Timer? _uploadRetryTimer;
+  List<Map<String, dynamic>> _pendingUploads = [];
   final Set<String> _uploadedRecordingKeys = <String>{};
   StreamSubscription<String>? _simStateSub;
 
@@ -388,6 +392,9 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
           socket.connect();
         }
       }
+      if (_pendingUploads.isNotEmpty) {
+        unawaited(_drainPendingUploads(forceDue: true));
+      }
     }
   }
 
@@ -422,6 +429,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _autoNextTimer?.cancel();
+    _uploadRetryTimer?.cancel();
     _simStateSub?.cancel();
     _simCall.setKeepAlive(false);
     _heartbeatTimer?.cancel();
@@ -437,6 +445,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       final perms = await _simCall.requestPermissions();
       await _simCall.setKeepAlive(true);
       final savedFolder = await _simCall.getSavedRecordingsFolder();
+      await _loadPendingUploads();
       _simStateSub?.cancel();
       _simStateSub = _simCall.callStates.listen((state) {
         if (!mounted || _activeCall == null) return;
@@ -475,6 +484,10 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
                 : 'Direct call active (hangup permission denied — end calls manually).')
             : 'Call permission needed — tap Allow to dial directly from SIM.';
       });
+      if (_pendingUploads.isNotEmpty) {
+        _ensureUploadRetryTimer();
+        unawaited(_drainPendingUploads(forceDue: true));
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -502,6 +515,63 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
         SnackBar(content: Text('Could not select folder: $e')),
       );
     }
+  }
+
+  Future<void> _loadPendingUploads() async {
+    try {
+      final raw = await _simCall.getPendingUploads();
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        final loaded = decoded
+            .whereType<Map>()
+            .map((m) => Map<String, dynamic>.from(m))
+            .where((m) =>
+                (m['docUri']?.toString().isNotEmpty ?? false) &&
+                (m['campaignId']?.toString().isNotEmpty ?? false) &&
+                (m['attemptId']?.toString().isNotEmpty ?? false))
+            .toList();
+        for (final item in loaded) {
+          final key = item['key']?.toString();
+          if (key != null && key.isNotEmpty) {
+            _uploadedRecordingKeys.add(key);
+          }
+        }
+        if (mounted) {
+          setState(() => _pendingUploads = loaded);
+        } else {
+          _pendingUploads = loaded;
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistPendingUploads() async {
+    try {
+      await _simCall.savePendingUploads(jsonEncode(_pendingUploads));
+    } catch (_) {}
+  }
+
+  void _ensureUploadRetryTimer() {
+    if (_uploadRetryTimer != null) return;
+    _uploadRetryTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (!mounted) {
+        _uploadRetryTimer?.cancel();
+        _uploadRetryTimer = null;
+        return;
+      }
+      if (_pendingUploads.isEmpty) {
+        _uploadRetryTimer?.cancel();
+        _uploadRetryTimer = null;
+        return;
+      }
+      unawaited(_drainPendingUploads());
+    });
+  }
+
+  int _retryDelaySeconds(int retries) {
+    const schedule = [15, 30, 60, 120, 300];
+    final idx = retries.clamp(0, schedule.length - 1);
+    return schedule[idx];
   }
 
   Future<void> _tryAutoUploadRecording(ActiveCall call) async {
@@ -533,46 +603,124 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       return;
     }
 
+    final docUri = found['docUri']?.toString() ?? '';
+    final key = '${found['name']}:${found['lastModifiedMs']}';
     final rawBytes = found['bytes'];
-    final bytes = rawBytes is List<int> ? rawBytes : null;
-    if (bytes == null || bytes.isEmpty) return;
+    final initialBytes = rawBytes is List<int> ? rawBytes : null;
+
+    if (docUri.isEmpty || initialBytes == null || initialBytes.isEmpty) return;
+
+    final item = <String, dynamic>{
+      'campaignId': call.campaignId,
+      'attemptId': call.attemptId,
+      'docUri': docUri,
+      'filename': found['name'].toString(),
+      'mimeType': found['mimeType']?.toString() ?? 'application/octet-stream',
+      'key': key,
+      'retries': 0,
+      'nextRetryMs': 0,
+    };
 
     if (mounted) {
-      setState(() {
-        _uploadingRecording = true;
-        _banner = 'Uploading call recording to S3...';
-      });
+      setState(() => _pendingUploads.add(item));
+    } else {
+      _pendingUploads.add(item);
     }
+    await _persistPendingUploads();
+    _ensureUploadRetryTimer();
+    await _drainPendingUploads(forceDue: true, prefetchedBytes: {docUri: initialBytes});
+  }
+
+  Future<void> _drainPendingUploads({
+    bool forceDue = false,
+    Map<String, List<int>>? prefetchedBytes,
+  }) async {
+    if (_drainingUploads || _pendingUploads.isEmpty) return;
+    _drainingUploads = true;
     try {
-      final res = await widget.api.uploadRecordingFile(
-        campaignId: call.campaignId,
-        attemptId: call.attemptId,
-        filename: found['name'].toString(),
-        mimeType: found['mimeType']?.toString() ?? 'application/octet-stream',
-        bytes: bytes,
-      );
-      if (!mounted) return;
-      final verified = res['verified'] == true;
-      bool deletedLocal = false;
-      final docUri = found['docUri']?.toString();
-      if (verified && docUri != null && docUri.isNotEmpty) {
-        deletedLocal = await _simCall.deleteRecording(docUri);
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final snapshot = List<Map<String, dynamic>>.from(_pendingUploads);
+
+      for (final item in snapshot) {
+        if (!mounted) break;
+        final nextRetryMs = (item['nextRetryMs'] as num?)?.toInt() ?? 0;
+        if (!forceDue && nowMs < nextRetryMs) continue;
+
+        final docUri = item['docUri']?.toString() ?? '';
+        final campaignId = item['campaignId']?.toString() ?? '';
+        final attemptId = item['attemptId']?.toString() ?? '';
+        final filename = item['filename']?.toString() ?? 'recording';
+        final mimeType = item['mimeType']?.toString() ?? 'application/octet-stream';
+
+        final bytes = prefetchedBytes?[docUri] ?? await _simCall.readRecordingBytes(docUri);
+        if (bytes == null || bytes.isEmpty) {
+          // Local file no longer exists on phone — remove stale queue entry.
+          _pendingUploads.removeWhere((p) => p['docUri'] == docUri && p['attemptId'] == attemptId);
+          await _persistPendingUploads();
+          if (mounted) setState(() {});
+          continue;
+        }
+
+        if (mounted) {
+          setState(() {
+            _uploadingRecording = true;
+            _banner = 'Uploading call recording to S3...';
+          });
+        }
+
+        try {
+          final res = await widget.api.uploadRecordingFile(
+            campaignId: campaignId,
+            attemptId: attemptId,
+            filename: filename,
+            mimeType: mimeType,
+            bytes: bytes,
+          );
+          final verified = res['verified'] == true;
+          if (verified) {
+            final deletedLocal = await _simCall.deleteRecording(docUri);
+            _pendingUploads.removeWhere((p) => p['docUri'] == docUri && p['attemptId'] == attemptId);
+            await _persistPendingUploads();
+            if (mounted) {
+              setState(() {
+                _uploadingRecording = false;
+                _banner = deletedLocal
+                    ? 'Recording uploaded to S3 & removed from phone ✓'
+                    : 'Recording uploaded to S3 ✓ (local copy kept)';
+              });
+            }
+          } else {
+            final retries = ((item['retries'] as num?)?.toInt() ?? 0) + 1;
+            final delaySec = _retryDelaySeconds(retries - 1);
+            item['retries'] = retries;
+            item['nextRetryMs'] = DateTime.now().millisecondsSinceEpoch + delaySec * 1000;
+            await _persistPendingUploads();
+            _ensureUploadRetryTimer();
+            if (mounted) {
+              setState(() {
+                _uploadingRecording = false;
+                _banner = 'Recording awaiting verification — retrying in ${delaySec}s';
+              });
+            }
+          }
+        } catch (e) {
+          final retries = ((item['retries'] as num?)?.toInt() ?? 0) + 1;
+          final delaySec = _retryDelaySeconds(retries - 1);
+          item['retries'] = retries;
+          item['nextRetryMs'] = DateTime.now().millisecondsSinceEpoch + delaySec * 1000;
+          await _persistPendingUploads();
+          _ensureUploadRetryTimer();
+          if (mounted) {
+            setState(() {
+              _uploadingRecording = false;
+              _banner = 'Upload failed — retrying automatically in ${delaySec}s';
+            });
+          }
+        }
       }
-      if (!mounted) return;
-      setState(() {
-        _uploadingRecording = false;
-        _banner = verified
-            ? (deletedLocal
-                ? 'Recording uploaded to S3 & removed from phone ✓'
-                : 'Recording uploaded to S3 ✓ (local copy kept)')
-            : 'Recording uploaded (awaiting verification; local copy kept)';
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _uploadingRecording = false;
-        _banner = 'Recording upload failed: $e';
-      });
+    } finally {
+      _drainingUploads = false;
+      if (mounted) setState(() => _uploadingRecording = false);
     }
   }
 
@@ -602,6 +750,9 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
         _socketConnected = true;
         _banner = 'Mobile session connected. Waiting for website...';
       });
+      if (_pendingUploads.isNotEmpty) {
+        unawaited(_drainPendingUploads(forceDue: true));
+      }
       _heartbeatTimer?.cancel();
       _heartbeatTimer = Timer.periodic(const Duration(seconds: 5), (_) {
         if (socket.connected) socket.emit('heartbeat');
@@ -1098,18 +1249,22 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
                           Text(
                             _uploadingRecording
                                 ? 'Uploading recording to S3...'
-                                : (_recordingsFolderName != null
-                                    ? (_recordingsCanDelete
-                                        ? 'Auto-upload & delete ON · $_recordingsFolderName'
-                                        : 'Auto-upload ON (re-select to auto-delete) · $_recordingsFolderName')
-                                    : 'Pick Phone recordings folder'),
+                                : (_pendingUploads.isNotEmpty
+                                    ? '${_pendingUploads.length} recording${_pendingUploads.length == 1 ? '' : 's'} queued — retrying automatically'
+                                    : (_recordingsFolderName != null
+                                        ? (_recordingsCanDelete
+                                            ? 'Auto-upload & delete ON · $_recordingsFolderName'
+                                            : 'Auto-upload ON (re-select to auto-delete) · $_recordingsFolderName')
+                                        : 'Pick Phone recordings folder')),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: textTheme.bodySmall?.copyWith(
                               fontSize: 11.5,
-                              color: _recordingsFolderName != null
-                                  ? AppColors.success
-                                  : scheme.onSurfaceVariant,
+                              color: _pendingUploads.isNotEmpty
+                                  ? AppColors.warning
+                                  : (_recordingsFolderName != null
+                                      ? AppColors.success
+                                      : scheme.onSurfaceVariant),
                             ),
                           ),
                         ],

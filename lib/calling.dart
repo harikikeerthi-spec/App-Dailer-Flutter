@@ -147,4 +147,29 @@ class SimCall implements CallMethod {
       return false;
     }
   }
+
+  Future<List<int>?> readRecordingBytes(String docUri) async {
+    try {
+      final res = await _channel.invokeMethod<dynamic>('readRecordingBytes', {'docUri': docUri});
+      if (res is List<int> && res.isNotEmpty) return res;
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> savePendingUploads(String json) async {
+    try {
+      await _channel.invokeMethod('savePendingUploads', {'json': json});
+    } catch (_) {}
+  }
+
+  Future<String> getPendingUploads() async {
+    try {
+      final res = await _channel.invokeMethod<String>('getPendingUploads');
+      return (res != null && res.isNotEmpty) ? res : '[]';
+    } catch (_) {
+      return '[]';
+    }
+  }
 }

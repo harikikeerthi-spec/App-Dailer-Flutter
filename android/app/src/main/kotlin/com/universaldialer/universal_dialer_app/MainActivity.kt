@@ -28,6 +28,7 @@ class MainActivity : FlutterActivity() {
     private val prefsName = "dialer_prefs"
     private val prefTreeUri = "recordings_tree_uri"
     private val prefTreeName = "recordings_tree_name"
+    private val prefPendingUploads = "pending_recording_uploads"
     private val maxRecordingBytes = 30L * 1024L * 1024L
     private val supportedAudioExtensions = setOf(
         "mp3", "m4a", "wav", "aac", "ogg", "opus",
@@ -83,6 +84,26 @@ class MainActivity : FlutterActivity() {
                         } else {
                             deleteRecording(docUri, result)
                         }
+                    }
+                    "readRecordingBytes" -> {
+                        val docUri = call.argument<String>("docUri")
+                        if (docUri.isNullOrBlank()) {
+                            result.success(null)
+                        } else {
+                            readRecordingBytes(docUri, result)
+                        }
+                    }
+                    "savePendingUploads" -> {
+                        val json = call.argument<String>("json") ?: "[]"
+                        getSharedPreferences(prefsName, Context.MODE_PRIVATE).edit()
+                            .putString(prefPendingUploads, json)
+                            .apply()
+                        result.success(true)
+                    }
+                    "getPendingUploads" -> {
+                        val json = getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+                            .getString(prefPendingUploads, "[]") ?: "[]"
+                        result.success(json)
                     }
                     else -> result.notImplemented()
                 }
@@ -439,6 +460,34 @@ class MainActivity : FlutterActivity() {
                 false
             }
             runOnUiThread { result.success(deleted) }
+        }.start()
+    }
+
+    private fun readRecordingBytes(docUriStr: String, result: MethodChannel.Result) {
+        val folder = getSavedRecordingsFolder()
+        if (folder == null) {
+            result.success(null)
+            return
+        }
+        val treeUri = Uri.parse(folder["uri"])
+        val docUri = Uri.parse(docUriStr)
+        if (docUri.scheme != "content" || docUri.authority != treeUri.authority) {
+            result.success(null)
+            return
+        }
+
+        Thread {
+            val bytes = try {
+                contentResolver.openInputStream(docUri)?.use { it.readBytes() }
+            } catch (_: Exception) {
+                null
+            }
+            val valid = if (bytes != null && bytes.isNotEmpty() && bytes.size.toLong() <= maxRecordingBytes) {
+                bytes
+            } else {
+                null
+            }
+            runOnUiThread { result.success(valid) }
         }.start()
     }
 
