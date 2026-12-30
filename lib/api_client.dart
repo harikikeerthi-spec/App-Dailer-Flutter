@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 class ApiException implements Exception {
@@ -119,27 +120,39 @@ class DialerApiClient {
     required List<int> bytes,
   }) async {
     final uri = Uri.parse('$baseUrl/campaigns/$campaignId/attempts/$attemptId/recording-upload');
-    final res = await http.post(
-      uri,
-      headers: {
-        'Content-Type': mimeType.isNotEmpty ? mimeType : 'application/octet-stream',
-        'X-Recording-Filename': filename,
-        if (accessToken != null && accessToken!.isNotEmpty)
-          'Authorization': 'Bearer $accessToken',
-      },
-      body: bytes,
-    );
+    final cleanMime = mimeType.split(';').first.trim();
+    final safeMime = cleanMime.isNotEmpty ? cleanMime : 'application/octet-stream';
+    final res = await http
+        .post(
+          uri,
+          headers: {
+            'Content-Type': safeMime,
+            'X-Recording-Filename': Uri.encodeComponent(filename),
+            if (accessToken != null && accessToken!.isNotEmpty)
+              'Authorization': 'Bearer $accessToken',
+          },
+          body: bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
+        )
+        .timeout(const Duration(seconds: 60));
 
-    final decoded = res.body.isNotEmpty
-        ? jsonDecode(res.body) as Map<String, dynamic>
-        : <String, dynamic>{};
+    Map<String, dynamic> decoded = <String, dynamic>{};
+    if (res.body.isNotEmpty) {
+      try {
+        final parsed = jsonDecode(res.body);
+        if (parsed is Map<String, dynamic>) decoded = parsed;
+      } catch (_) {
+        // Non-JSON response (e.g. proxy HTML error page).
+      }
+    }
 
     if (res.statusCode < 200 || res.statusCode >= 300) {
       final msg = decoded['message'];
-      throw ApiException(
-        msg is List ? msg.join(', ') : (msg?.toString() ?? 'Recording upload failed (${res.statusCode})'),
-        res.statusCode,
-      );
+      final text = msg is List
+          ? msg.join(', ')
+          : (msg?.toString().trim().isNotEmpty == true
+              ? msg.toString()
+              : 'HTTP ${res.statusCode}');
+      throw ApiException(text, res.statusCode);
     }
     return decoded;
   }

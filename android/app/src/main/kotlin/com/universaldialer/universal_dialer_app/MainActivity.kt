@@ -407,18 +407,21 @@ class MainActivity : FlutterActivity() {
                             if (modified >= bestModified) {
                                 bestDocId = docId
                                 bestName = name
-                                bestMime = when {
-                                    !mime.isNullOrBlank() && mime != "application/octet-stream" -> mime
-                                    ext == "mp3" -> "audio/mpeg"
-                                    ext == "m4a" -> "audio/mp4"
-                                    ext == "wav" -> "audio/wav"
-                                    ext == "aac" -> "audio/aac"
-                                    ext == "ogg" || ext == "opus" -> "audio/ogg"
-                                    ext == "amr" -> "audio/amr"
-                                    ext == "flac" -> "audio/flac"
-                                    ext == "webm" -> "audio/webm"
-                                    ext == "3gp" || ext == "3gpp" -> "audio/3gpp"
-                                    else -> "application/octet-stream"
+                                bestMime = when (ext) {
+                                    "mp3" -> "audio/mpeg"
+                                    "m4a" -> "audio/mp4"
+                                    "wav" -> "audio/wav"
+                                    "aac" -> "audio/aac"
+                                    "ogg", "opus" -> "audio/ogg"
+                                    "amr" -> "audio/amr"
+                                    "flac" -> "audio/flac"
+                                    "webm" -> "audio/webm"
+                                    "3gp", "3gpp" -> "audio/3gpp"
+                                    else -> if (!mime.isNullOrBlank() && mime != "application/octet-stream") {
+                                        mime
+                                    } else {
+                                        "application/octet-stream"
+                                    }
                                 }
                                 bestModified = modified
                             }

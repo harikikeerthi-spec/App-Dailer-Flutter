@@ -808,6 +808,8 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
         } catch (e) {
           final retries = ((item['retries'] as num?)?.toInt() ?? 0) + 1;
           final delaySec = _retryDelaySeconds(retries - 1);
+          final rawErr = e.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+          final shortErr = rawErr.length > 70 ? '${rawErr.substring(0, 70)}...' : rawErr;
           item['retries'] = retries;
           item['nextRetryMs'] = DateTime.now().millisecondsSinceEpoch + delaySec * 1000;
           await _persistPendingUploads();
@@ -816,7 +818,7 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
             setState(() {
               _uploadingRecording = false;
               _lastRecordingOk = false;
-              _lastRecordingStatus = 'Upload failed — retrying in ${delaySec}s';
+              _lastRecordingStatus = 'Upload failed ($shortErr) — retrying in ${delaySec}s';
               _banner = 'Upload failed — retrying automatically in ${delaySec}s';
             });
           }
@@ -1386,6 +1388,13 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
                         ],
                       ),
                     ),
+                    if (_pendingUploads.isNotEmpty && !_uploadingRecording)
+                      IconButton(
+                        tooltip: 'Retry upload now',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.sync_rounded, size: 19),
+                        onPressed: () => unawaited(_drainPendingUploads(forceDue: true)),
+                      ),
                     TextButton(
                       onPressed: _uploadingRecording ? null : _pickRecordingsFolder,
                       child: Text(_recordingsFolderName != null ? 'Change' : 'Select Folder'),
