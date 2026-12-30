@@ -128,11 +128,21 @@ class SimCall implements CallMethod {
     }
   }
 
-  Future<Map<String, dynamic>?> findLatestRecording(int sinceEpochMs) async {
+  Future<Map<String, dynamic>?> findLatestRecording(
+    int sinceEpochMs, {
+    int maxEpochMs = 0,
+    String targetPhone = '',
+    String contactName = '',
+  }) async {
     try {
       final res = await _channel.invokeMapMethod<String, dynamic>(
         'findLatestRecording',
-        {'sinceEpochMs': sinceEpochMs},
+        {
+          'sinceEpochMs': sinceEpochMs,
+          'maxEpochMs': maxEpochMs,
+          'targetPhone': targetPhone,
+          'contactName': contactName,
+        },
       );
       if (res == null || res['bytes'] == null || res['name'] == null) return null;
       return res;

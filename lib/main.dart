@@ -667,14 +667,22 @@ class _ControlHomeState extends State<ControlHome> with WidgetsBindingObserver {
       });
     }
 
-    final sinceMs = call.startedAt.millisecondsSinceEpoch - 5000;
+    final sinceMs = call.startedAt.millisecondsSinceEpoch - 2000;
+    final endedMs = DateTime.now().millisecondsSinceEpoch;
+    final maxMs = endedMs + 15000;
     Map<String, dynamic>? found;
 
     // Wait briefly for the Phone app to finish flushing the recording file to disk.
+    // Matches ONLY recordings created during this app-placed call and rejects any other phone number.
     for (final waitSeconds in const [2, 3, 4]) {
       await Future<void>.delayed(Duration(seconds: waitSeconds));
       if (!mounted) return;
-      final candidate = await _simCall.findLatestRecording(sinceMs);
+      final candidate = await _simCall.findLatestRecording(
+        sinceMs,
+        maxEpochMs: maxMs,
+        targetPhone: call.phone,
+        contactName: call.contactName ?? '',
+      );
       if (candidate != null) {
         final key = '${candidate['name']}:${candidate['lastModifiedMs']}';
         if (!_uploadedRecordingKeys.contains(key)) {

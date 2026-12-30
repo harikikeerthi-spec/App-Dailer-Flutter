@@ -76,7 +76,10 @@ class MainActivity : FlutterActivity() {
                     "getSavedRecordingsFolder" -> result.success(getSavedRecordingsFolder())
                     "findLatestRecording" -> {
                         val sinceMs = (call.argument<Number>("sinceEpochMs"))?.toLong() ?: 0L
-                        findLatestRecording(sinceMs, result)
+                        val maxMs = (call.argument<Number>("maxEpochMs"))?.toLong() ?: 0L
+                        val targetPhone = call.argument<String>("targetPhone") ?: ""
+                        val contactName = call.argument<String>("contactName") ?: ""
+                        findLatestRecording(sinceMs, maxMs, targetPhone, contactName, result)
                     }
                     "deleteRecording" -> {
                         val docUri = call.argument<String>("docUri")
@@ -351,7 +354,56 @@ class MainActivity : FlutterActivity() {
         )
     }
 
-    private fun findLatestRecording(sinceEpochMs: Long, result: MethodChannel.Result) {
+    private fun normalizeAlphaNum(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        return raw.lowercase().filter { it.isLetterOrDigit() }
+    }
+
+    /**
+     * Checks if a recording filename belongs to the given app-placed call.
+     * - Returns 2 for exact phone-number match (last 10 digits found in filename)
+     * - Returns 1 for contact-name match (normalized name found in filename)
+     * - Returns 0 if filename has no conflicting 10-digit number (timestamp-only fallback)
+     * - Returns -1 if filename clearly belongs to a DIFFERENT phone number (hard reject!)
+     */
+    private fun recordingMatchScore(
+        filename: String,
+        targetPhone: String,
+        contactName: String
+    ): Int {
+        val targetTail = last10Digits(targetPhone)
+        val fileDigits = filename.filter { it.isDigit() }
+
+        if (targetTail.length == 10 && fileDigits.contains(targetTail)) {
+            return 2
+        }
+
+        // Reject if filename contains another standalone 10-digit phone number (ignores timestamps like 261230_174941)
+        val embeddedNumber = Regex("(?<!\\d)(?:\\+?91)?([6-9]\\d{9})(?!\\d)")
+            .find(filename.replace(Regex("[\\s-]"), ""))
+        if (embeddedNumber != null) {
+            val foundTail = embeddedNumber.groupValues[1]
+            if (targetTail.length == 10 && foundTail != targetTail) {
+                return -1
+            }
+        }
+
+        val normName = normalizeAlphaNum(contactName)
+        val normFile = normalizeAlphaNum(filename.substringBeforeLast('.'))
+        if (normName.length >= 3 && normFile.contains(normName)) {
+            return 1
+        }
+
+        return 0
+    }
+
+    private fun findLatestRecording(
+        sinceEpochMs: Long,
+        maxEpochMs: Long,
+        targetPhone: String,
+        contactName: String,
+        result: MethodChannel.Result
+    ) {
         val folder = getSavedRecordingsFolder()
         if (folder == null) {
             result.success(null)
@@ -374,6 +426,7 @@ class MainActivity : FlutterActivity() {
                 var bestName: String? = null
                 var bestMime = "application/octet-stream"
                 var bestModified = 0L
+                var bestScore = -1
 
                 fun scanFolder(parentDocId: String, depth: Int) {
                     if (depth > 2) return
@@ -399,12 +452,19 @@ class MainActivity : FlutterActivity() {
                             }
                             if (size <= 0L || size > maxRecordingBytes) continue
                             if (modified < sinceEpochMs) continue
+                            if (maxEpochMs > 0L && modified > maxEpochMs) continue
 
                             val ext = name.substringAfterLast('.', "").lowercase()
                             val isAudioMime = mime != null && mime.startsWith("audio/", ignoreCase = true)
                             if (!isAudioMime && ext !in supportedAudioExtensions) continue
 
-                            if (modified >= bestModified) {
+                            // Strictly reject recordings belonging to a different phone number.
+                            val score = recordingMatchScore(name, targetPhone, contactName)
+                            if (score < 0) continue
+
+                            val isBetter = score > bestScore || (score == bestScore && modified >= bestModified)
+                            if (isBetter) {
+                                bestScore = score
                                 bestDocId = docId
                                 bestName = name
                                 bestMime = when (ext) {
